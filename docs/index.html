@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WoW Forever Grinding Spots — gold per hour for a fresh 60</title>
+<meta name="description" content="Filterable table of WoW Forever mobs ranked by expected value per kill, per HP and per hour, using spawn density, respawn timers and live auction prices.">
+<link rel="stylesheet" href="style.css">
+<script>const whTooltips = {colorLinks: true, iconizeLinks: true, renameLinks: false};</script>
+<script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>Forever Grinding Spots</h1>
+    <p class="tag">Where a fresh level 60 makes the most gold per hour in WoW Forever</p>
+  </div>
+  <div id="status" class="status">Loading data…</div>
+</header>
+
+<main>
+  <section class="panel" aria-label="Your character and pricing">
+    <h2>Your character</h2>
+    <div class="grid">
+      <label>Class preset
+        <select id="preset"></select>
+      </label>
+      <label>Single-target DPS
+        <input id="dps" type="number" min="10" max="2000" step="5">
+      </label>
+      <label>Downtime % <span class="hint" title="Share of your time spent eating, drinking, bandaging or waiting on cooldowns.">?</span>
+        <input id="downtime" type="number" min="0" max="90" step="1">
+      </label>
+      <label>Elite downtime × <span class="hint" title="Elites hit much harder, so you rest more between pulls. Multiplies the downtime above.">?</span>
+        <input id="eliteMult" type="number" min="1" max="5" step="0.1">
+      </label>
+      <label>Respawn (seconds)
+        <input id="respawn" type="number" min="30" max="3600" step="10">
+      </label>
+      <label class="check"><input id="useDbRespawn" type="checkbox"> Use each mob's database respawn timer</label>
+      <label>Run speed (yd/s)
+        <input id="runSpeed" type="number" min="3" max="20" step="0.5">
+      </label>
+      <label>Loot time per kill (s)
+        <input id="lootTime" type="number" min="0" max="30" step="0.5">
+      </label>
+    </div>
+
+    <h2>Prices</h2>
+    <div class="grid">
+      <label>Item value
+        <select id="priceMode">
+          <option value="best">Best of vendor or auction house</option>
+          <option value="ah">Auction house when listed, else vendor</option>
+          <option value="vendor">Vendor only</option>
+        </select>
+      </label>
+      <label>Region
+        <select id="region">
+          <option value="us">Americas</option>
+          <option value="eu">Europe</option>
+        </select>
+      </label>
+      <label>Auction house
+        <select id="house"></select>
+      </label>
+      <label>AH price
+        <select id="ahStat">
+          <option value="1">20th percentile (typical cheap listing)</option>
+          <option value="0">Lowest buyout</option>
+        </select>
+      </label>
+      <label>AH cut %
+        <input id="ahCut" type="number" min="0" max="50" step="1">
+      </label>
+      <label class="check"><input id="worldDrops" type="checkbox"> Count world drops (random greens, blues, epics)</label>
+      <label class="check"><input id="epics" type="checkbox"> Count epic+ drops (lottery)</label>
+      <label class="check"><input id="skinning" type="checkbox"> I skin (add skinning loot)</label>
+    </div>
+  </section>
+
+  <section class="panel filters" aria-label="Filters">
+    <h2>Filters</h2>
+    <div class="grid">
+      <label>Search
+        <input id="q" type="search" placeholder="Mob or zone name">
+      </label>
+      <label>Level
+        <span class="pair"><input id="lmin" type="number" min="1" max="63"> – <input id="lmax" type="number" min="1" max="63"></span>
+      </label>
+      <label>Hostile to
+        <select id="faction">
+          <option value="">Either faction</option>
+          <option value="A">Alliance (I'm Alliance)</option>
+          <option value="H">Horde (I'm Horde)</option>
+        </select>
+      </label>
+      <label>Zone / instance
+        <select id="zone"><option value="">All</option></select>
+      </label>
+      <label>Creature type
+        <select id="ctype"><option value="">All</option></select>
+      </label>
+      <label>Min camp size
+        <input id="minCamp" type="number" min="1" max="100" step="1">
+      </label>
+    </div>
+    <div class="chips">
+      <fieldset>
+        <legend>Where</legend>
+        <label class="chip"><input type="checkbox" name="loc" value="world"> Open world</label>
+        <label class="chip"><input type="checkbox" name="loc" value="dungeon"> Dungeons</label>
+        <label class="chip"><input type="checkbox" name="loc" value="raid"> Raids</label>
+      </fieldset>
+      <fieldset>
+        <legend>Rank</legend>
+        <label class="chip"><input type="checkbox" name="rank" value="0"> Normal</label>
+        <label class="chip"><input type="checkbox" name="rank" value="1"> Elite</label>
+        <label class="chip"><input type="checkbox" name="rank" value="4"> Rare</label>
+        <label class="chip"><input type="checkbox" name="rank" value="2"> Rare elite</label>
+        <label class="chip"><input type="checkbox" name="rank" value="3"> Boss</label>
+      </fieldset>
+      <button id="reset" type="button" class="ghost">Reset all</button>
+    </div>
+  </section>
+
+  <section class="tablewrap" aria-label="Grinding spots">
+    <div class="tablehead">
+      <span id="count"></span>
+      <span class="legend"><b class="lim-dps">You</b> = your DPS is the limit · <b class="lim-resp">Respawn</b> = the camp runs dry first</span>
+    </div>
+    <div class="scroll">
+      <table id="tbl">
+        <thead><tr>
+          <th data-k="name" class="l">Mob</th>
+          <th data-k="lvl">Lvl</th>
+          <th data-k="zone" class="l">Zone</th>
+          <th data-k="hp">HP</th>
+          <th data-k="ev" title="Expected value of one kill: coin + item drops (+ skinning if on)">Value / kill</th>
+          <th data-k="evhp" title="Value per 1,000 HP of the mob: how efficiently your damage turns into gold">Value / 1k HP</th>
+          <th data-k="camp" title="Spawns in this mob's biggest camp (spawn points within 80 yd of each other)">Camp</th>
+          <th data-k="dens" title="Mobs per 100×100 yd in that camp">Density</th>
+          <th data-k="ttk" title="Seconds to kill one at your DPS">Kill s</th>
+          <th data-k="kph" title="Kills per hour: the lower of your pace and the camp's respawn rate">Kills / h</th>
+          <th data-k="gph" title="Value per kill × kills per hour">Gold / h</th>
+        </tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <button id="more" type="button" class="ghost" hidden>Show more</button>
+  </section>
+
+  <section class="panel prose" id="how">
+    <h2>How the numbers work</h2>
+    <p><b>Value per kill</b> = average coin + Σ (expected count per kill × item value) for every item the mob can drop, including the random world-drop pools it rolls on. Item value is the vendor price, or the auction price after the AH cut when that's higher (setting above). Bind-on-pickup items always use the vendor price, and so do grey items.</p>
+    <p><b>Gold per hour</b> uses the mob's biggest camp: <i>N</i> spawn points within <i>A</i> square yards.</p>
+    <pre>kill time       = HP ÷ DPS
+walk per kill   = √(A ÷ N) ÷ run speed          (average gap between spawns)
+your pace       = 3600 × (1 − downtime) ÷ (kill time + walk + loot time)
+respawn cap     = N × 3600 ÷ respawn             (5 minutes by default; open world only)
+kills per hour  = min(your pace, respawn cap)
+gold per hour   = value per kill × kills per hour</pre>
+    <p>Dungeon and raid mobs don't respawn while you clear, so the respawn cap doesn't apply. Their gold per hour leaves out the time spent resetting the instance and walking back.</p>
+    <p><b>DPS presets</b> are rough sustained single-target numbers for a freshly dinged 60 in quest greens and a few dungeon blues, with no world buffs or consumables. They're estimates, not log data, so set your own DPS if you know it.</p>
+    <h3>Data &amp; credits</h3>
+    <ul>
+      <li>Mobs, ranks, spawn points, zones, gold per kill and WoW Forever drop rates: <a href="https://github.com/foreverfraddons/forever-db">forever-db</a> (GPL-3.0). It merges player recordings from WoW Forever (Drop Tables, CC BY-SA 4.0, including EG Link and Everloot counts) with QuestieDB, VMaNGOS, cMaNGOS and pfQuest. Forever-recorded rates replace the Classic rates after 20 kills.</li>
+      <li>Loot-table mechanics (groups, world-drop pools, stack sizes), HP, respawn timers, vendor prices, bind-on-pickup: <a href="https://github.com/cmangos/classic-db">cMaNGOS classic-db</a> (GPL-3.0).</li>
+      <li>WoW Forever max HP from combat logs: Data from <a href="https://efficient.games">Efficient Games</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (changed: medians across client builds).</li>
+      <li>Auction prices and Forever vendor prices: Blizzard's official World of Warcraft API (WoW Forever auction snapshots, hourly). The same feed powers <a href="https://bootybaybroker.com/forever/ah">Booty Bay Broker</a>, where you can check any item's price history.</li>
+      <li>Tooltips and links: <a href="https://www.wowhead.com/forever">Wowhead</a>.</li>
+    </ul>
+    <p class="fine">A green dot <span class="fv">●</span> marks a number recorded in WoW Forever: combat-log HP, or coin per kill from 10+ kills. Drop rates come from forever-db, which switches each rate to WoW Forever counts once it has 20+ kills and uses Classic rates until then. Everything else is Classic data, which Forever mostly left unchanged. Rares count as one mob up at a time, on their database respawn timer (at least 2 hours). World of Warcraft is a trademark of Blizzard Entertainment. This site isn't affiliated with Blizzard, Wowhead or Booty Bay Broker.</p>
+  </section>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

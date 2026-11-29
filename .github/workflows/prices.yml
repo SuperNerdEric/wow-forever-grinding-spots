@@ -1,0 +1,35 @@
+name: Update auction prices
+
+on:
+  schedule:
+    - cron: "23 * * * *"   # hourly; Blizzard publishes Forever auction snapshots once an hour
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: data-commit
+  cancel-in-progress: false
+
+jobs:
+  prices:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Fetch Blizzard WoW Forever auction + item data
+        env:
+          BLIZZARD_CLIENT_ID: ${{ secrets.BLIZZARD_CLIENT_ID }}
+          BLIZZARD_CLIENT_SECRET: ${{ secrets.BLIZZARD_CLIENT_SECRET }}
+          REGIONS: ${{ vars.REGIONS || 'us,eu' }}
+        run: python tools/fetch_prices.py
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data/prices-*.json docs/data/forever_items.json
+          git diff --cached --quiet || git commit -m "Update auction prices"
+          git pull --rebase && git push
