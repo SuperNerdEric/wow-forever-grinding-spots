@@ -123,6 +123,11 @@
         <label class="chip"><input type="checkbox" name="rank" value="2"> Rare elite</label>
         <label class="chip"><input type="checkbox" name="rank" value="3"> Boss</label>
       </fieldset>
+      <fieldset>
+        <legend>Data</legend>
+        <label class="chip" title="Only mobs with 20+ kills recorded in WoW Forever, so their loot follows real Forever drops"><input id="verified" type="checkbox"> Verified in Forever (20+ kills)</label>
+        <label class="chip" title="Town guards and other NPCs friendly to Alliance or Horde. Their emulator loot is unreliable."><input id="guards" type="checkbox"> Include guards &amp; faction NPCs</label>
+      </fieldset>
       <button id="reset" type="button" class="ghost">Reset all</button>
     </div>
   </section>
@@ -155,6 +160,7 @@
 
   <section class="panel prose" id="how">
     <h2>How the numbers work</h2>
+    <p><b>Where drop rates come from.</b> WoW Forever is too new for complete loot data. Each drop rate and coin value starts as the average of two Classic emulator databases, cMaNGOS and VMaNGOS, which count like 20 kills. It's then blended with the kills WoW Forever players have recorded: <code>rate = (Forever drops + 20 × Classic rate) ÷ (Forever kills + 20)</code>. With no recorded kills a mob is pure Classic data, and the emulators sometimes give mobs loot they don't have in the game. Use the <i>Verified in Forever</i> filter to see only mobs with 20+ recorded kills. Guards and town NPCs are hidden by default, because their emulator loot is the least reliable.</p>
     <p><b>Value per kill</b> = average coin + Σ (expected count per kill × item value) for every item the mob can drop, including the random world-drop pools it rolls on. Item value is the vendor price, or the auction price after the AH cut when that's higher (setting above). Bind-on-pickup items always use the vendor price, and so do grey items.</p>
     <p><b>Gold per hour</b> uses the mob's biggest camp: <i>N</i> mobs up at once over <i>A</i> square yards. <i>N</i> counts real spawn points, weighted by how often each one holds this mob. Spawn pools that only allow a few up at once and spawn points shared at random with other mobs both count less than 1, and rares and bosses always count as 1.</p>
     <p>Each kill leaves its spot empty for the whole respawn time. So the faster you kill, the fewer mobs are standing and the farther you walk to the next one. Kills per hour is the pace where those balance:</p>
@@ -168,8 +174,8 @@ gold per hour        = value per kill × kills per hour</pre>
     <h3>Data &amp; credits</h3>
     <ul>
       <li>Mobs, ranks, spawn points, zones, gold per kill and WoW Forever drop rates: <a href="https://github.com/foreverfraddons/forever-db">forever-db</a> (GPL-3.0). It merges player recordings from WoW Forever (Drop Tables, CC BY-SA 4.0, including EG Link and Everloot counts) with QuestieDB, VMaNGOS, cMaNGOS and pfQuest. Forever-recorded rates replace the Classic rates after 20 kills.</li>
-      <li>Loot-table mechanics (groups, world-drop pools, stack sizes), HP, respawn timers, vendor prices, bind-on-pickup: <a href="https://github.com/cmangos/classic-db">cMaNGOS classic-db</a> (GPL-3.0).</li>
-      <li>WoW Forever max HP from combat logs: Data from <a href="https://efficient.games">Efficient Games</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (changed: medians across client builds).</li>
+      <li>Loot-table mechanics (groups, world-drop pools, stack sizes), HP, respawn timers, spawn points, vendor prices, bind-on-pickup: <a href="https://github.com/cmangos/classic-db">cMaNGOS classic-db</a> (GPL-3.0). Second loot and coin opinion: <a href="https://github.com/vmangos/core">VMaNGOS</a> (GPL-2.0-or-later).</li>
+      <li>WoW Forever max HP from combat logs and WoW Forever loot counts: Data from <a href="https://efficient.games">Efficient Games</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (changed: medians across client builds).</li>
       <li>Auction prices and Forever vendor prices: Blizzard's official World of Warcraft API (WoW Forever auction snapshots, hourly). The same feed powers <a href="https://bootybaybroker.com/forever/ah">Booty Bay Broker</a>, where you can check any item's price history.</li>
       <li>Tooltips and links: <a href="https://www.wowhead.com/forever">Wowhead</a>.</li>
     </ul>

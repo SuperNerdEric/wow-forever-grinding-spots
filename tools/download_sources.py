@@ -2,11 +2,15 @@
 
   forever-db  latest release forever.json.gz   (GPL-3.0)      github.com/foreverfraddons/forever-db
   cMaNGOS     classic-db Full_DB dump           (GPL-3.0)      github.com/cmangos/classic-db
-  EG Link     wowf creatures.json per build     (CC BY 4.0)    github.com/JIVESCORP/eg-link-output-wowf
+  VMaNGOS     world database snapshot           (GPL-2.0+)     github.com/vmangos/core
+  EG Link     wowf creatures/loot.json per build (CC BY 4.0)   github.com/JIVESCORP/eg-link-output-wowf
 """
+import gzip
 import json
 import os
+import shutil
 import urllib.request
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RAW = os.path.join(ROOT, "raw")
@@ -39,10 +43,20 @@ def main():
     dump = next(f for f in tree if f["name"].endswith(".sql.gz"))
     fetch(dump["download_url"], os.path.join(RAW, "cmangos.sql.gz"))
 
+    # VMaNGOS world database snapshot (zip with a MySQL dump) -> raw/vmangos.sql.gz
+    rel = gh_json("https://api.github.com/repos/vmangos/core/releases/tags/db_latest")
+    asset = next(a for a in rel["assets"] if a["name"].startswith("db-") and "sqlite" not in a["name"])
+    zpath = os.path.join(RAW, "vmangos.zip")
+    fetch(asset["browser_download_url"], zpath)
+    with zipfile.ZipFile(zpath) as z, z.open("mysql-dump/mangos.sql") as src, \
+            gzip.open(os.path.join(RAW, "vmangos.sql.gz"), "wb", compresslevel=3) as dst:
+        shutil.copyfileobj(src, dst)
+    os.remove(zpath)
+
     tree = gh_json("https://api.github.com/repos/JIVESCORP/eg-link-output-wowf/git/trees/main?recursive=1")
     for t in tree["tree"]:
         p = t["path"]
-        if p.startswith("data/wowf/") and p.endswith("/creatures.json"):
+        if p.startswith("data/wowf/") and (p.endswith("/creatures.json") or p.endswith("/loot.json")):
             fetch("https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/main/" + p,
                   os.path.join(RAW, "eg", *p.split("/")))
 

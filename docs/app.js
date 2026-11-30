@@ -18,12 +18,12 @@ const PRESETS = {
 const DEFAULTS = {
   preset: "hunter", dps: 200, downtime: 12, eliteMult: 2, respawn: 300, useDbRespawn: false,
   runSpeed: 7, lootTime: 4, runsPerHour: 5, priceMode: "best", region: "us", house: "", ahStat: "1", ahCut: 5,
-  worldDrops: true, epics: true, skinning: false,
+  worldDrops: true, epics: true, skinning: false, guards: false, verified: false,
   q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", minCamp: 3,
   loc: ["world"], rank: ["0"],
   sortKey: "gph", sortAsc: false,
 };
-const STORE = "fgs-settings-v2";
+const STORE = "fgs-settings-v3";
 const PAGE = 150;
 const FV = '<span class="fv" title="Recorded in WoW Forever">●</span>';
 
@@ -41,7 +41,7 @@ function loadSettings() {
 function saveSettings() { localStorage.setItem(STORE, JSON.stringify(S)); }
 
 const NUM = ["dps", "downtime", "eliteMult", "respawn", "runSpeed", "lootTime", "runsPerHour", "ahCut", "lmin", "lmax", "minCamp"];
-const BOOL = ["useDbRespawn", "worldDrops", "epics", "skinning"];
+const BOOL = ["useDbRespawn", "worldDrops", "epics", "skinning", "guards", "verified"];
 const STR = ["preset", "priceMode", "region", "house", "ahStat", "q", "faction", "zone", "ctype"];
 
 function bindControls() {
@@ -176,6 +176,8 @@ function compute() {
     if (!S.rank.includes(String(m.r))) continue;
     if (m.l[1] < S.lmin || m.l[0] > S.lmax) continue;
     if (S.faction && m.f && m.f.includes(S.faction)) continue; // friendly to the player's faction
+    if (!S.guards && m.f) continue; // guards and town NPCs of either faction
+    if (S.verified && (m.fk || 0) < 20) continue;
     if (S.zone && m.z !== S.zone) continue;
     if (S.ctype && m.t !== S.ctype) continue;
     const unique0 = m.r === 2 || m.r === 3 || m.r === 4;
@@ -277,6 +279,16 @@ function badges(m) {
   return b;
 }
 
+function lootNote(m) {
+  const base = m.em === 2 ? "the average of two Classic emulator databases (cMaNGOS, VMaNGOS)"
+    : m.em === 1 ? "a Classic emulator database" : "forever-db's WoW Forever data";
+  const fk = m.fk || 0;
+  const blend = fk >= 20 ? `blended with ${fk} kills recorded in WoW Forever, which now outweigh the Classic data (●).`
+    : fk ? `nudged toward ${fk} kill${fk === 1 ? "" : "s"} recorded in WoW Forever, still mostly Classic data.`
+    : "with no WoW Forever kills recorded yet, so treat it as unverified.";
+  return `Rates: ${base}, ${blend}${m.dis ? " The two emulators disagree on this mob's loot." : ""}`;
+}
+
 // What caps the kill rate: shown next to gold per hour.
 function limitTag(r) {
   if (!r.limit) return "";
@@ -301,7 +313,7 @@ function render() {
     const lvl = m.l[0] === m.l[1] ? m.l[0] : `${m.l[0]}–${m.l[1]}`;
     const coords = m.c && m.c.x != null ? `<div class="sub">${m.c.x}, ${m.c.y}</div>` : "";
     html.push(`<tr class="row${openId === m.id ? " open" : ""}" data-id="${m.id}">
-      <td class="l name"><a href="https://www.wowhead.com/forever/npc=${m.id}" target="_blank" rel="noopener" data-wh-rename-link="false">${esc(m.n)}</a>${badges(m)}<div class="sub">${esc(m.t || "")}</div></td>
+      <td class="l name"><a href="https://www.wowhead.com/forever/npc=${m.id}" target="_blank" rel="noopener" data-wh-rename-link="false">${esc(m.n)}</a>${badges(m)}<div class="sub">${esc(m.t || "")}${m.fk ? ` · <span title="Kills recorded by WoW Forever players. With 20+ the loot numbers mostly follow WoW Forever; with fewer they're mostly Classic emulator data.">${m.fk} Forever kill${m.fk === 1 ? "" : "s"}</span>` : ""}${m.dis ? ' · <span class="warnt" title="The two Classic emulator databases (cMaNGOS and VMaNGOS) disagree on this mob\'s loot by 15+ points; the rates shown are their average.">loot uncertain</span>' : ""}</div></td>
       <td>${lvl}</td>
       <td class="l">${esc(m.z || "")}${coords}</td>
       <td>${num(r.hp)}${m.hs === "F" ? FV : ""}</td>
@@ -338,7 +350,7 @@ function detail(r) {
   const itemRows = contrib.slice(0, 14).map((c) => {
     const it = ITEMS[c.i] || ["Item " + c.i, 1];
     const chance = c.e >= 1 ? `${c.e.toFixed(2)} per kill` : `${(c.e * 100).toFixed(c.e < 0.01 ? 2 : 1)}%`;
-    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : ""}</td>
+    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : c.src === "F" ? " " + FV : ""}</td>
       <td>${chance}</td><td>${money(c.v)}</td><td>${money(c.ev)}</td></tr>`;
   }).join("");
   const hrs = (sec) => (sec >= 5400 ? `${(sec / 3600).toFixed(sec >= 36000 ? 0 : 1)} h` : `${Math.round(sec / 60)} min`);
@@ -371,6 +383,7 @@ function detail(r) {
     </div>
     <div>
       <h4>Top drops by value</h4>
+      <p class="sub">${lootNote(m)}</p>
       <table><thead><tr><th class="l">Item</th><th>Chance</th><th>Value</th><th>Per kill</th></tr></thead><tbody>${itemRows || '<tr><td class="l dim" colspan="4">No item drops recorded.</td></tr>'}</tbody></table>
       <p class="sub"><a href="https://bootybaybroker.com/forever/ah" target="_blank" rel="noopener">Check prices on Booty Bay Broker</a> · <a href="https://www.wowhead.com/forever/npc=${m.id}#drops" target="_blank" rel="noopener">Full loot table on Wowhead</a></p>
     </div>

@@ -5,7 +5,10 @@ Sources (see docs/about section of the site for credits):
                         zones, dungeons, gold per kill and Forever-recorded drop rates.
   raw/cmangos.sql.gz    cMaNGOS classic-db (GPL-3.0): loot-table mechanics (groups, world-drop
                         pools, stack sizes), HP, respawn timers, vendor sell prices, BoP flags.
-  raw/eg/data/wowf/*/creatures.json   EG Link output (CC BY 4.0): Forever combat-log max HP.
+  raw/vmangos.sql.gz    VMaNGOS world database (GPL-2.0+): second, independent emulator loot table;
+                        drop rates and coin are the average of cMaNGOS and VMaNGOS.
+  raw/eg/data/wowf/*/   EG Link output (CC BY 4.0): Forever combat-log max HP and real Forever loot
+                        counts; every drop rate and coin value is blended toward them by kill count.
 
 Run:  python tools/build_data.py
 """
@@ -29,7 +32,7 @@ MAX_LEVEL = 63
 POOL_MIN_ITEMS = 12     # reference tables at least this big become shared "pools"
 CLUSTER_LINK = 80.0     # yards: spawns closer than this belong to the same camp (one pull-to-pull walk)
 CAMP_BUFFER = 20.0      # yards added around a camp's hull (pull radius)
-FOREVER_GOLD_MIN_KILLS = 10
+PRIOR_KILLS = 20         # emulator rates count like this many kills when blending with Forever counts
 
 # Classic instance map ids -> (name, kind)
 INSTANCES = {
@@ -323,6 +326,39 @@ def main():
     cspawns = spawn_weights(cm)
     loot = Loot(cm["creature_loot_template"], cm["reference_loot_template"], cm["skinning_loot_template"])
 
+    print("reading VMaNGOS ...")
+    vm = sqldump.read_tables(os.path.join(RAW, "vmangos.sql.gz"), [
+        "creature_template", "creature_loot_template", "reference_loot_template", "skinning_loot_template"])
+
+    def patch_ok(rows):  # VMaNGOS keeps every patch's version; take patch 1.12 (10)
+        return [r for r in rows if r.get("patch_min", 0) <= 10 <= r.get("patch_max", 10)]
+    vtpl = {}
+    for r in vm["creature_template"]:
+        if r["patch"] <= 10 and (r["entry"] not in vtpl or r["patch"] > vtpl[r["entry"]]["patch"]):
+            vtpl[r["entry"]] = r
+    vloot = Loot(patch_ok(vm["creature_loot_template"]), patch_ok(vm["reference_loot_template"]),
+                 patch_ok(vm["skinning_loot_template"]))
+    del vm
+
+    print("reading EG Link Forever loot ...")
+    eg_win = defaultdict(int)                          # npc -> loot windows
+    eg_qty = defaultdict(lambda: defaultdict(int))     # npc -> item -> quantity looted
+    eg_kill = defaultdict(lambda: [0, 0, 0])           # npc -> deaths, empty, unknown (solo keys)
+    for f in glob.glob(os.path.join(RAW, "eg", "data", "wowf", "*", "loot.json")):
+        d = json.load(open(f, encoding="utf-8"))
+        for key, v in d.get("sources", {}).items():
+            if not key.startswith("npc:") or "|spell" in key:
+                continue
+            npc = int(key.split("|")[0][4:])
+            eg_win[npc] += v.get("windows", 0)
+            for i, it in v.get("items", {}).items():
+                if not it.get("quest"):
+                    eg_qty[npc][int(i)] += it.get("quantity", it.get("drops", 0))
+        for key, v in d.get("kills", {}).items():
+            if key.startswith("npc:") and "|spell" not in key and "|group" not in key:
+                k = eg_kill[int(key.split("|")[0][4:])]
+                k[0] += v.get("deaths", 0); k[1] += v.get("empty", 0); k[2] += v.get("unknown", 0)
+
     print("reading EG Link combat-log HP ...")
     eg_hp = defaultdict(list)  # npc -> [hp values]
     eg_cls = defaultdict(set)
@@ -334,8 +370,10 @@ def main():
 
     # forever-db drop table: item -> [[npc, chance/10000]] ; invert for mobs we keep
     fdrops = defaultdict(dict)
+    fdrops_all = defaultdict(dict)  # including 0 = "drops here, rate unknown" (raw chance per 10000)
     for item, lst in fdb["drop"].items():
         for npc, ch in lst:
+            fdrops_all[npc][int(item)] = ch
             if ch:
                 fdrops[npc][int(item)] = ch / 10000.0
     fskin = defaultdict(dict)
@@ -365,6 +403,7 @@ def main():
     dng = fdb.get("dng", {})
     ind = fdb.get("ind", {})
 
+    all_pools = {}
     mobs = []
     used_items = set()
     used_pools = set()
@@ -457,38 +496,76 @@ def main():
         elif t and t["MinLevelHealth"]:
             hp, hp_src = round((t["MinLevelHealth"] + t["MaxLevelHealth"]) / 2), "C"
 
-        # ---- gold
-        gold, gold_src, gold_n = 0, None, 0
-        g = fdb.get("gold", {}).get(sid)
-        if g and g[0] and (g[3] or 0) >= FOREVER_GOLD_MIN_KILLS:
-            gold, gold_src, gold_n = g[0], "F", g[3]
-        elif t and (t["MinLootGold"] or t["MaxLootGold"]):
-            gold, gold_src = round((t["MinLootGold"] + t["MaxLootGold"]) / 2), "C"
-        elif g and g[0]:
-            gold, gold_src, gold_n = g[0], "F", g[3] or 0
-
-        # ---- drops
-        acc, pools = loot.creature(t["LootId"] if t else 0)
+        # ---- loot prior: average of the two emulators (each expanded with vanilla loot rules)
+        vt = vtpl.get(npc)
+        emus = []
+        if t:
+            emus.append((loot, "c", t["LootId"], t["SkinningLootId"], (t["MinLootGold"] + t["MaxLootGold"]) / 2))
+        if vt:
+            emus.append((vloot, "v", vt["loot_id"], vt["skinning_loot_id"], (vt["gold_min"] + vt["gold_max"]) / 2))
+        prior, pools, skin = defaultdict(float), defaultdict(float), defaultdict(float)
         pooled_items = set()
-        for ref in pools:
-            pooled_items.update(loot.pools.get(ref, {}))
-        drops = {}
-        for item, e in acc.items():
-            drops[item] = [e, "C"]
-        for item, ch in fdrops.get(npc, {}).items():
-            if item in pooled_items and item not in acc:
-                continue  # world-drop pool item: keep pool math, ignore small-sample spikes
-            cnt = 1.0
-            if item in drops and drops[item][0] > 0:
-                # keep cMaNGOS stack size, replace chance with forever-db's
-                base_rows = [r for r in loot.tables["c"].get(t["LootId"] if t else 0, []) if r["item"] == item]
-                if base_rows:
-                    r = base_rows[0]
-                    cnt = (max(1, r["mincountOrRef"]) + max(1, r["maxcount"], r["mincountOrRef"])) / 2.0
-            drops[item] = [ch * cnt, "F"]
-        skin = dict(loot.skinning(t["SkinningLootId"] if t else 0))
+        per_emu = []
+        for L, tag, lid, sid_, _ in emus:
+            acc, pl = L.creature(lid)
+            per_emu.append(acc)
+            for i, e in acc.items():
+                prior[i] += e / len(emus)
+            for ref, rolls in pl.items():
+                pools[tag + str(ref)] += rolls / len(emus)
+                pooled_items.update(L.pools.get(ref, {}))
+                all_pools[tag + str(ref)] = L.pools.get(ref, {})
+            for i, e in L.skinning(sid_).items():
+                skin[i] += e / len(emus)
+        emu_gold = sum(e[4] for e in emus) / len(emus) if emus else 0
+        if not emus:  # WoW Forever-only mob: forever-db's rates are the prior
+            for item, ch in fdrops.get(npc, {}).items():
+                prior[item] = ch
+        disagree = len(per_emu) == 2 and any(
+            abs(per_emu[0].get(i, 0) - per_emu[1].get(i, 0)) > 0.15 for i in set(per_emu[0]) | set(per_emu[1]))
         for item, ch in fskin.get(npc, {}).items():
             skin[item] = ch
+
+        # ---- blend with what WoW Forever players actually looted (EG Link):
+        # rate = (looted + PRIOR_KILLS × emulator rate) ÷ (Forever kills + PRIOR_KILLS)
+        # Evidence: EG Link's own counts, or (when it has more kills) forever-db's rates, which switch
+        # to Drop Tables' WoW Forever counts once a mob has 20+ recorded kills.
+        g = fdb.get("gold", {}).get(sid)
+        n_dt = (g[3] or 0) if g else 0
+        W = eg_win.get(npc, 0)
+        obs_qty, unknown = {}, set()
+        if W >= n_dt and W:
+            dk, de, du = eg_kill.get(npc, [0, 0, 0])
+            share = (dk - de - du) / (dk - du) if dk - du >= 10 else 1.0  # corpses that had loot
+            obs_qty = {i: q * share for i, q in eg_qty[npc].items()}
+            fk = W
+        elif n_dt >= PRIOR_KILLS and emus:
+            for i, ch in fdrops_all.get(npc, {}).items():
+                if ch:
+                    obs_qty[i] = ch / 10000.0 * n_dt
+                else:
+                    unknown.add(i)  # "drops here, rate unknown": no evidence either way
+            fk = n_dt
+        else:
+            fk = W
+        drops = {}
+        for item in set(prior) | set(obs_qty):
+            if item in pooled_items and item not in prior:
+                continue  # random world drop: handled by the pool maths
+            if fk and item not in unknown:
+                rate = (obs_qty.get(item, 0) + PRIOR_KILLS * prior.get(item, 0)) / (fk + PRIOR_KILLS)
+            else:
+                rate = prior.get(item, 0)
+            drops[item] = [rate, "F" if fk >= PRIOR_KILLS and item not in unknown else "C"]
+
+        # ---- coin: emulator average blended with forever-db's Forever coin per kill (Drop Tables)
+        gold, gold_src, gold_n = round(emu_gold), "C", 0
+        if g and g[0] is not None and (g[3] or 0) > 0:
+            n_g = g[3]
+            gold = round((n_g * g[0] + PRIOR_KILLS * emu_gold) / (n_g + PRIOR_KILLS)) if emus else g[0]
+            gold_n = n_g
+            gold_src = "F" if n_g >= PRIOR_KILLS else "C"
+        fk = max(fk, gold_n)
 
         drops = {i: v for i, v in drops.items() if v[0] >= 0.0005}
         if not drops and not gold and not pools:
@@ -501,9 +578,10 @@ def main():
             "id": npc, "n": name, "l": [lmin, lmax], "r": rank,
             "t": ctype or "", "f": fdb.get("nfac", {}).get(sid, ""),
             "z": zone or "", "i": inst[1] if inst else "",
-            "hp": hp, "hs": hp_src, "g": gold, "gs": gold_src, "gn": gold_n,
+            "hp": hp, "hs": hp_src, "g": gold, "gs": gold_src, "gn": gold_n, "fk": fk,
+            "em": len(emus), "dis": 1 if disagree else 0,
             "d": [[i, round(v[0], 5), v[1]] for i, v in sorted(drops.items(), key=lambda kv: -kv[1][0])],
-            "p": [[ref, round(rolls, 5)] for ref, rolls in pools.items()],
+            "p": [[ref, round(rolls, 5)] for ref, rolls in pools.items() if rolls > 0],
             "s": [[i, round(c, 4)] for i, c in skin.items()],
             "sp": round(spawns_total, 1), "rs": respawn, "ss": src_spawn,
         }
@@ -518,7 +596,7 @@ def main():
     # pools: keep only used ones, and their items
     pools_out = {}
     for ref in used_pools:
-        p = loot.pools.get(ref, {})
+        p = all_pools.get(ref, {})
         pools_out[ref] = [[i, round(e, 6)] for i, e in p.items() if e > 0]
         used_items.update(i for i, _ in pools_out[ref])
 

@@ -83,6 +83,7 @@ td.name a:hover { text-decoration: underline; }
 .lim { font-size: 10.5px; margin-left: 6px; font-weight: 600; cursor: help; border-bottom: 1px dotted currentColor; }
 .lim-dps { color: var(--good); } .lim-resp { color: var(--warn); }
 .dim { color: var(--muted); }
+.warnt { color: var(--warn); cursor: help; }
 
 tr.detail td { background: #17171b; padding: 14px 18px; white-space: normal; text-align: left; }
 .det { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.6fr); gap: 20px; }
