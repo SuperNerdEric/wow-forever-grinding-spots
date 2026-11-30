@@ -595,7 +595,7 @@ def main():
 
     # pools: keep only used ones, and their items
     pools_out = {}
-    for ref in used_pools:
+    for ref in sorted(used_pools):
         p = all_pools.get(ref, {})
         pools_out[ref] = [[i, round(e, 6)] for i, e in p.items() if e > 0]
         used_items.update(i for i, _ in pools_out[ref])
