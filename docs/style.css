@@ -80,7 +80,7 @@ td.name a:hover { text-decoration: underline; }
 .fv { color: var(--good); font-size: 9px; margin-left: 4px; vertical-align: 2px; cursor: help; }
 .money .g { color: var(--gold); } .money .s { color: #c7c7cf; } .money .c { color: #c98a55; }
 .gph { font-weight: 700; }
-.lim { font-size: 10.5px; margin-left: 6px; font-weight: 600; }
+.lim { font-size: 10.5px; margin-left: 6px; font-weight: 600; cursor: help; border-bottom: 1px dotted currentColor; }
 .lim-dps { color: var(--good); } .lim-resp { color: var(--warn); }
 .dim { color: var(--muted); }
 

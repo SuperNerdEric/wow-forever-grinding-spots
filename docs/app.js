@@ -277,6 +277,17 @@ function badges(m) {
   return b;
 }
 
+// What caps the kill rate: shown next to gold per hour.
+function limitTag(r) {
+  if (!r.limit) return "";
+  const [cls, text, tip] = r.limit === "dps"
+    ? ["dps", "DPS-limited", "There's nearly always a mob up nearby. Killing faster (more DPS, less resting) means more gold per hour."]
+    : r.m.i
+      ? ["resp", "Reset-limited", "You'd clear the instance faster than you can reset it (instance resets per hour cap)."]
+      : ["resp", "Spawn-limited", "At your pace the camp is more than half empty, so you walk or wait for respawns. More DPS barely helps; a group or a second camp does."];
+  return `<span class="lim lim-${cls}" title="${tip}">${text}</span>`;
+}
+
 function render() {
   const tb = document.querySelector("#tbl tbody");
   document.querySelectorAll("#tbl thead th").forEach((th) => {
@@ -300,7 +311,7 @@ function render() {
       <td>${num(r.dens, 1)}</td>
       <td>${num(r.ttk, 1)}</td>
       <td>${num(r.kph)}</td>
-      <td class="gph">${money(r.gph)}${r.limit ? `<span class="lim lim-${r.limit}">${r.limit === "dps" ? "You" : m.i ? "Resets" : "Respawn"}</span>` : ""}</td>
+      <td class="gph">${money(r.gph)}${limitTag(r)}</td>
     </tr>`);
     if (openId === m.id) html.push(detail(r));
   }
