@@ -81,10 +81,15 @@ def summarize(listings):
 def fetch_region(region, tok, wanted):
     idx = get(region, f"/data/wow/ruleset/{RULESET}/auctions/", "dynamic-forever", tok)
     if not idx:
-        print(f"[{region}] no auction house index", file=sys.stderr)
+        print(f"[{region}] no auction house index (404)", file=sys.stderr)
         return None
+    listed = idx.get("auctions", []) or idx.get("auction_houses", [])
+    if not listed:
+        print(f"[{region}] unexpected index shape: keys={list(idx)} sample={json.dumps(idx)[:600]}", file=sys.stderr)
+        return None
+    print(f"[{region}] index entry sample: {json.dumps(listed[0])[:300]}")
     houses = []
-    for h in idx.get("auctions", []) or idx.get("auction_houses", []):
+    for h in listed:
         hid = h.get("id")
         if hid is None and "key" in h:
             hid = int(h["key"]["href"].split("/auctions/")[1].split("?")[0])
@@ -121,7 +126,12 @@ def refresh_sell_prices(region, tok, wanted):
     todo = [i for i in sorted(wanted) if str(i) not in cache][:ITEM_LOOKUPS_PER_RUN]
     for k, i in enumerate(todo):
         d = get(region, f"/data/wow/item/{i}", "static-forever", tok)
-        cache[str(i)] = d.get("sell_price") if d else None
+        if k == 0:
+            print(f"item sample {i}: {json.dumps(d)[:400] if d else '404'}")
+        sp = d.get("sell_price") if d else None
+        if isinstance(sp, dict):  # some APIs return {"value": copper, ...}
+            sp = sp.get("value")
+        cache[str(i)] = sp
         if k % 500 == 0:
             print(f"item lookups {k}/{len(todo)}")
     with open(path, "w") as f:
