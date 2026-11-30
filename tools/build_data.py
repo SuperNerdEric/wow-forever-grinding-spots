@@ -177,18 +177,135 @@ def clusters(points, link):
     return sorted(out.values(), key=len, reverse=True)
 
 
-def camp_stats(points):
-    """Best camp (largest cluster): spawn count, buffered area (yd^2), centre."""
-    if not points:
+def camp_stats(spawns):
+    """Best camp. spawns: [(x, y, weight, respawn)], weight = chance this spawn point holds this mob.
+
+    Returns expected mobs up at once in the biggest camp (sum of weights), its buffered area (yd^2),
+    centre, the weighted respawn time and how many camps there are."""
+    if not spawns:
         return None
-    best = clusters(points, CLUSTER_LINK)[0]
+    w_at = defaultdict(float)
+    resp_at = {}
+    for x, y, w, rs in spawns:
+        w_at[(x, y)] += w
+        resp_at[(x, y)] = rs
+    cl = clusters(list(w_at), CLUSTER_LINK)
+    best = max(cl, key=lambda c: sum(w_at[p] for p in c))
+    n = sum(w_at[p] for p in best)
     h = convex_hull(best)
     area, per = hull_area_perimeter(h)
     r = CAMP_BUFFER
     area = area + per * r + math.pi * r * r
     cx = sum(p[0] for p in best) / len(best)
     cy = sum(p[1] for p in best) / len(best)
-    return {"n": len(best), "area": round(area), "cx": cx, "cy": cy, "clusters": len(clusters(points, CLUSTER_LINK))}
+    rs = [(resp_at[p], w_at[p]) for p in best if resp_at[p]]
+    resp = sum(a * b for a, b in rs) / sum(b for _, b in rs) if rs else None
+    return {"n": n, "area": round(area), "cx": cx, "cy": cy, "resp": resp, "clusters": len(cl), "points": len(best)}
+
+
+def dedupe(points, radius):
+    """Merge points closer than `radius` (several sources list the same spawn with slightly different coords)."""
+    kept = []
+    grid = defaultdict(list)
+    for x, y in points:
+        gx, gy = int(x // radius), int(y // radius)
+        if any(math.dist((x, y), q) < radius for dx in (-1, 0, 1) for dy in (-1, 0, 1) for q in grid[(gx + dx, gy + dy)]):
+            continue
+        grid[(gx, gy)].append((x, y))
+        kept.append((x, y))
+    return kept
+
+
+def spawn_weights(cm):
+    """cMaNGOS spawns -> {entry: [(map, x, y, weight, respawn_s)]}.
+
+    weight = expected share of time the spawn point holds that entry, from:
+      creature_spawn_entry   one spawn point randomly picks one of several entries
+      pool_* tables          only max_limit of a pool's spawns are up at once (rares, rotating spawns)
+      spawn_group*           MaxCount of a group's spawns up at once; random entries per group
+    """
+    spawn_entry = defaultdict(list)
+    for r in cm["creature_spawn_entry"]:
+        spawn_entry[r["guid"]].append(r["entry"])
+    # pools
+    limit = {r["entry"]: r["max_limit"] for r in cm["pool_template"]}
+    pool_of = {r["guid"]: r["pool_entry"] for r in cm["pool_creature"]}
+    tpl_pool = {r["id"]: r["pool_entry"] for r in cm["pool_creature_template"]}
+    mother = {r["pool_id"]: r["mother_pool"] for r in cm["pool_pool"]}
+    # spawn groups
+    grp_of = {r["Guid"]: r["Id"] for r in cm["spawn_group_spawn"]}
+    grp_max = {r["Id"]: r["MaxCount"] for r in cm["spawn_group"]}
+    grp_entries = defaultdict(list)
+    for r in cm["spawn_group_entry"]:
+        grp_entries[r["Id"]].append(r)
+
+    def candidates(r):
+        g = r["guid"]
+        if g in spawn_entry:
+            ents = spawn_entry[g]
+            return [(e, 1.0 / len(ents)) for e in ents]
+        if r["id"]:
+            return [(r["id"], 1.0)]
+        gid = grp_of.get(g)
+        if gid in grp_entries:
+            ents = grp_entries[gid]
+            explicit = [e for e in ents if e["Chance"] > 0]
+            rest = max(0.0, 100 - sum(e["Chance"] for e in explicit)) / 100
+            eq = [e for e in ents if e["Chance"] <= 0]
+            out = [(e["Entry"], e["Chance"] / 100) for e in explicit]
+            out += [(e["Entry"], rest / len(eq)) for e in eq] if eq else []
+            return out
+        return []
+
+    rows = cm["creature"]
+    cands = {r["guid"]: candidates(r) for r in rows}
+    # members of each pool (template pools: every spawn of that entry)
+    members = defaultdict(set)
+    guid_pool = {}
+    for r in rows:
+        g = r["guid"]
+        pid = pool_of.get(g)
+        if pid is None:
+            for e, _ in cands[g]:
+                if e in tpl_pool:
+                    pid = tpl_pool[e]
+                    break
+        if pid is not None:
+            guid_pool[g] = pid
+            members[pid].add(g)
+    children = defaultdict(set)
+    for c, m in mother.items():
+        children[m].add(c)
+
+    def pool_factor(pid, depth=0):
+        if pid is None or depth > 5:
+            return 1.0
+        n = len(members[pid]) or len(children[pid]) or 1
+        lim = limit.get(pid, 0)
+        f = min(1.0, lim / n) if lim and lim > 0 else 1.0
+        if pid in mother:
+            m = mother[pid]
+            nm = len(children[m]) or 1
+            lm = limit.get(m, 0)
+            f *= min(1.0, lm / nm) if lm and lm > 0 else 1.0
+            f *= pool_factor(mother.get(m), depth + 1) if m in mother else 1.0
+        return f
+    grp_size = defaultdict(int)
+    for g, gid in grp_of.items():
+        grp_size[gid] += 1
+
+    out = defaultdict(list)
+    for r in rows:
+        g = r["guid"]
+        f = pool_factor(guid_pool.get(g))
+        gid = grp_of.get(g)
+        if gid is not None and grp_max.get(gid, 0) > 0:
+            f *= min(1.0, grp_max[gid] / max(1, grp_size[gid]))
+        rs = ((r["spawntimesecsmin"] or 0) + (r["spawntimesecsmax"] or 0)) / 2 or None
+        for e, pe in cands[g]:
+            if pe * f > 0:
+                out[e].append((r["map"], r["position_x"], r["position_y"], pe * f, rs))
+    return out
 
 
 # ----------------------------------------------------------------------------- main
@@ -198,18 +315,20 @@ def main():
     print("reading cMaNGOS ...")
     cm = sqldump.read_tables(os.path.join(RAW, "cmangos.sql.gz"), [
         "creature_template", "creature", "item_template", "creature_loot_template",
-        "reference_loot_template", "skinning_loot_template"])
+        "reference_loot_template", "skinning_loot_template", "creature_spawn_entry", "pool_creature",
+        "pool_creature_template", "pool_template", "pool_pool", "spawn_group", "spawn_group_spawn",
+        "spawn_group_entry"])
     ctpl = {r["Entry"]: r for r in cm["creature_template"]}
     citem = {r["entry"]: r for r in cm["item_template"]}
-    cspawns = defaultdict(list)
-    for r in cm["creature"]:
-        cspawns[r["id"]].append(r)
+    cspawns = spawn_weights(cm)
     loot = Loot(cm["creature_loot_template"], cm["reference_loot_template"], cm["skinning_loot_template"])
 
     print("reading EG Link combat-log HP ...")
     eg_hp = defaultdict(list)  # npc -> [hp values]
+    eg_cls = defaultdict(set)
     for f in glob.glob(os.path.join(RAW, "eg", "data", "wowf", "*", "creatures.json")):
         for k, v in json.load(open(f, encoding="utf-8"))["creatures"].items():
+            eg_cls[int(k)].update(v.get("classifications", []))
             for lvl, vals in v.get("combatLog", {}).get("maxHealth", {}).items():
                 eg_hp[int(k)].extend(int(x) for x in vals if x)
 
@@ -262,20 +381,48 @@ def main():
         ctype = CREATURE_TYPES.get(t["CreatureType"], "Other") if t else None
         if ctype in ("Critter", "Totem"):
             continue
-        # ---- spawns (forever-db Forever positions first, cMaNGOS fallback)
-        pts_by_map = defaultdict(list)
-        for chunk in fdb["spw"].get("c" + sid, []):
-            m, coords = chunk[0], chunk[1:]
-            for i in range(0, len(coords) - 1, 2):
-                pts_by_map[m].append((coords[i], coords[i + 1]))
-        if not pts_by_map:
-            for r in cspawns.get(npc, []):
-                pts_by_map[r["map"]].append((r["position_x"], r["position_y"]))
-        if not pts_by_map and "c" + sid not in ind:
+        # ---- rank: take the rarer label when sources disagree (forever-db, cMaNGOS, Forever recordings)
+        rank = rank or 0
+        if rank == 0 and t and t["Rank"]:
+            rank = t["Rank"]
+        cls = eg_cls.get(npc, set())
+        if rank in (0, 1) and "rareelite" in cls:
+            rank = 2
+        elif rank == 0 and "rare" in cls:
+            rank = 4
+        elif rank == 0 and "elite" in cls and "normal" not in cls:
+            rank = 1
+
+        # ---- spawns: cMaNGOS spawn points weighted by how often each is up (pools, shared spawn
+        # points, spawn groups). forever-db's merged list repeats one spawn from several sources, so it
+        # is only used, de-duplicated, for mobs cMaNGOS doesn't have (WoW Forever additions).
+        sp_by_map = defaultdict(list)  # map -> [(x, y, weight, respawn)]
+        src_spawn = "C"
+        for m, x, y, w, rs in cspawns.get(npc, []):
+            sp_by_map[m].append((x, y, w, rs))
+        if not sp_by_map:
+            src_spawn = "F"
+            pts = defaultdict(list)
+            for chunk in fdb["spw"].get("c" + sid, []):
+                m, coords = chunk[0], chunk[1:]
+                for i in range(0, len(coords) - 1, 2):
+                    pts[m].append((coords[i], coords[i + 1]))
+            for m, lst in pts.items():
+                sp_by_map[m] = [(x, y, 1.0, None) for x, y in dedupe(lst, 25.0)]
+        if rank in (2, 4) or rank == 3:
+            # rares and bosses: one up at a time however many spawn points they rotate through
+            for m, lst in sp_by_map.items():
+                tot = sum(w for _, _, w, _ in lst) or 1
+                sp_by_map[m] = [(x, y, w / tot, rs) for x, y, w, rs in lst]
+            if len(sp_by_map) > 1:
+                tot = sum(sum(w for _, _, w, _ in l) for l in sp_by_map.values())
+                sp_by_map = {m: [(x, y, w / tot, rs) for x, y, w, rs in l] for m, l in sp_by_map.items()}
+        if not sp_by_map and "c" + sid not in ind:
             continue
-        main_map = max(pts_by_map, key=lambda m: len(pts_by_map[m])) if pts_by_map else None
-        spawns_total = sum(len(v) for v in pts_by_map.values())
-        camp = camp_stats(pts_by_map[main_map]) if main_map is not None else None
+        main_map = max(sp_by_map, key=lambda m: sum(w for _, _, w, _ in sp_by_map[m])) if sp_by_map else None
+        spawns_total = sum(w for l in sp_by_map.values() for _, _, w, _ in l)
+        camp = camp_stats(sp_by_map[main_map]) if main_map is not None else None
+        on_map = sum(w for _, _, w, _ in sp_by_map[main_map]) if main_map is not None else 0
 
         inst = INSTANCES.get(main_map) if main_map is not None else None
         if inst is None and "c" + sid in ind:
@@ -299,9 +446,8 @@ def main():
             zone = inst[0]
 
         # ---- respawn (cMaNGOS)
-        resp = [((r["spawntimesecsmin"] or 0) + (r["spawntimesecsmax"] or 0)) / 2 for r in cspawns.get(npc, [])]
-        resp = [x for x in resp if x > 0]
-        respawn = round(sorted(resp)[len(resp) // 2]) if resp else None
+        resp = sorted(rs for l in sp_by_map.values() for _, _, _, rs in l if rs)
+        respawn = round(camp["resp"]) if camp and camp["resp"] else (round(resp[len(resp) // 2]) if resp else None)
 
         # ---- HP
         hp, hp_src = None, None
@@ -352,17 +498,19 @@ def main():
         used_pools.update(pools)
 
         rec = {
-            "id": npc, "n": name, "l": [lmin, lmax], "r": rank or 0,
+            "id": npc, "n": name, "l": [lmin, lmax], "r": rank,
             "t": ctype or "", "f": fdb.get("nfac", {}).get(sid, ""),
             "z": zone or "", "i": inst[1] if inst else "",
             "hp": hp, "hs": hp_src, "g": gold, "gs": gold_src, "gn": gold_n,
             "d": [[i, round(v[0], 5), v[1]] for i, v in sorted(drops.items(), key=lambda kv: -kv[1][0])],
             "p": [[ref, round(rolls, 5)] for ref, rolls in pools.items()],
             "s": [[i, round(c, 4)] for i, c in skin.items()],
-            "sp": spawns_total, "rs": respawn,
+            "sp": round(spawns_total, 1), "rs": respawn, "ss": src_spawn,
         }
+        if inst:
+            rec["ni"] = round(on_map, 1)  # expected up per instance
         if camp:
-            rec["c"] = {"n": camp["n"], "a": camp["area"], "k": camp["clusters"]}
+            rec["c"] = {"n": round(camp["n"], 1), "a": camp["area"], "k": camp["clusters"], "pt": camp["points"]}
             if loc:  # camp centre in map % (like in-game / Wowhead coordinates)
                 rec["c"]["x"], rec["c"]["y"] = loc[1], loc[2]
         mobs.append(rec)

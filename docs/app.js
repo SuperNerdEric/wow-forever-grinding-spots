@@ -17,13 +17,13 @@ const PRESETS = {
 
 const DEFAULTS = {
   preset: "hunter", dps: 200, downtime: 12, eliteMult: 2, respawn: 300, useDbRespawn: false,
-  runSpeed: 7, lootTime: 4, priceMode: "best", region: "us", house: "", ahStat: "1", ahCut: 5,
+  runSpeed: 7, lootTime: 4, runsPerHour: 5, priceMode: "best", region: "us", house: "", ahStat: "1", ahCut: 5,
   worldDrops: true, epics: true, skinning: false,
   q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", minCamp: 3,
   loc: ["world"], rank: ["0"],
   sortKey: "gph", sortAsc: false,
 };
-const STORE = "fgs-settings-v1";
+const STORE = "fgs-settings-v2";
 const PAGE = 150;
 const FV = '<span class="fv" title="Recorded in WoW Forever">●</span>';
 
@@ -40,7 +40,7 @@ function loadSettings() {
 }
 function saveSettings() { localStorage.setItem(STORE, JSON.stringify(S)); }
 
-const NUM = ["dps", "downtime", "eliteMult", "respawn", "runSpeed", "lootTime", "ahCut", "lmin", "lmax", "minCamp"];
+const NUM = ["dps", "downtime", "eliteMult", "respawn", "runSpeed", "lootTime", "runsPerHour", "ahCut", "lmin", "lmax", "minCamp"];
 const BOOL = ["useDbRespawn", "worldDrops", "epics", "skinning"];
 const STR = ["preset", "priceMode", "region", "house", "ahStat", "q", "faction", "zone", "ctype"];
 
@@ -178,8 +178,9 @@ function compute() {
     if (S.faction && m.f && m.f.includes(S.faction)) continue; // friendly to the player's faction
     if (S.zone && m.z !== S.zone) continue;
     if (S.ctype && m.t !== S.ctype) continue;
-    const campN = m.c ? m.c.n : (m.sp || 0);
-    if (campN < S.minCamp) continue;
+    const unique0 = m.r === 2 || m.r === 3 || m.r === 4;
+    const campN = unique0 ? 1 : m.c ? m.c.n : (m.sp || 0);
+    if (!unique0 && campN < S.minCamp) continue;
     if (q && !m.n.toLowerCase().includes(q) && !(m.z || "").toLowerCase().includes(q)) continue;
 
     let items = 0;
@@ -192,24 +193,45 @@ function compute() {
 
     const hp = m.hp || 0;
     const ttk = hp && S.dps > 0 ? hp / S.dps : null;
-    const area = m.c ? m.c.a : null;
-    const spacing = area && campN ? Math.sqrt(area / campN) : 30;
-    const walk = spacing / Math.max(S.runSpeed, 0.1);
+    const area = m.c ? m.c.a : 3600;
     const elite = m.r === 1 || m.r === 2 || m.r === 3;
     const down = Math.min(0.95, (S.downtime / 100) * (elite ? S.eliteMult : 1));
-    const pace = ttk != null ? (3600 * (1 - down)) / (ttk + walk + S.lootTime) : null;
-    // Rares: one alive at a time, shared spawn points, long respawn (database timer, at least 2 h).
-    const rare = m.r === 2 || m.r === 4;
-    const resp = rare ? Math.max(m.rs || 0, 7200) : S.useDbRespawn && m.rs ? m.rs : S.respawn;
-    const alive = rare ? 1 : campN;
-    const cap = loc === "world" ? (alive * 3600) / Math.max(resp, 1) : Infinity;
-    const kph = pace != null ? Math.min(pace, cap) : null;
+    // Rares and bosses: one up at a time, on the database respawn timer (often hours).
+    const unique = m.r === 2 || m.r === 3 || m.r === 4;
+    const resp = unique ? m.rs || 7200 : S.useDbRespawn && m.rs ? m.rs : S.respawn;
+    const v = Math.max(S.runSpeed, 0.1);
+    const busy = ttk != null ? ttk + S.lootTime : null;
+
+    let kph = null, upAvg = campN, walk = null, cap = Infinity;
+    if (busy != null && campN > 0) {
+      if (loc === "world") {
+        // Every kill leaves its spot empty for `resp` seconds, so at k kills/h about
+        // up(k) = N − k·resp/3600 mobs are standing in the camp, and the walk to the next one
+        // is the average gap between them, √(A / up). Solve k = pace(k) by bisection.
+        cap = (campN * 3600) / Math.max(resp, 1);
+        const up = (k) => Math.max(campN - (k * resp) / 3600, 1e-6);
+        const pace = (k) => (3600 * (1 - down)) / (busy + Math.sqrt(area / up(k)) / v);
+        let lo = 0, hi = cap;
+        for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (pace(mid) > mid) lo = mid; else hi = mid; }
+        kph = lo;
+        upAvg = up(kph);
+        walk = Math.sqrt(area / upAvg) / v;
+      } else {
+        // Instances don't respawn: at most the mobs in one copy × resets per hour.
+        walk = Math.sqrt(area / campN) / v;
+        const pace = (3600 * (1 - down)) / (busy + walk);
+        cap = (m.ni || campN) * S.runsPerHour;
+        kph = Math.min(pace, cap);
+      }
+    }
+    const free = busy != null && walk != null ? (3600 * (1 - down)) / (busy + Math.sqrt(area / campN) / v) : null;
     rows.push({
-      m, ev, items, world, skin, hp, ttk, walk, spacing, down, pace, cap, kph, resp, campN,
+      m, ev, items, world, skin, hp, ttk, walk, down, cap, kph, resp, campN, upAvg, free, unique,
       evhp: hp ? (ev / hp) * 1000 : null,
-      dens: area ? (campN / area) * 10000 : null,
+      dens: m.c ? (campN / area) * 10000 : null,
       gph: kph != null ? ev * kph : null,
-      limit: kph == null ? "" : pace <= cap ? "dps" : "resp",
+      // "Respawn" when the camp is more than half empty at your pace (or capped by instance resets)
+      limit: kph == null ? "" : loc === "world" ? (upAvg < campN / 2 ? "resp" : "dps") : (kph >= cap - 1e-9 ? "resp" : "dps"),
       val,
     });
   }
@@ -274,11 +296,11 @@ function render() {
       <td>${num(r.hp)}${m.hs === "F" ? FV : ""}</td>
       <td>${money(r.ev)}</td>
       <td>${money(r.evhp)}</td>
-      <td>${num(r.campN)}<span class="sub"> / ${m.sp}</span></td>
+      <td>${num(r.campN, r.campN % 1 ? 1 : 0)}<span class="sub"> / ${num(m.sp, m.sp % 1 ? 1 : 0)}</span></td>
       <td>${num(r.dens, 1)}</td>
       <td>${num(r.ttk, 1)}</td>
       <td>${num(r.kph)}</td>
-      <td class="gph">${money(r.gph)}${r.limit ? `<span class="lim lim-${r.limit}">${r.limit === "dps" ? "You" : "Respawn"}</span>` : ""}</td>
+      <td class="gph">${money(r.gph)}${r.limit ? `<span class="lim lim-${r.limit}">${r.limit === "dps" ? "You" : m.i ? "Resets" : "Respawn"}</span>` : ""}</td>
     </tr>`);
     if (openId === m.id) html.push(detail(r));
   }
@@ -308,10 +330,10 @@ function detail(r) {
     return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : ""}</td>
       <td>${chance}</td><td>${money(c.v)}</td><td>${money(c.ev)}</td></tr>`;
   }).join("");
-  const rare = m.r === 2 || m.r === 4;
-  const respNote = m.i ? "doesn't apply in instances"
-    : rare ? `${num(r.cap, 1)} kills/h (one rare up at a time, ~${Math.round(r.resp / 60)} min respawn)`
-    : `${num(r.cap)} kills/h (${r.campN} spawns × 3600 ÷ ${r.resp}s)`;
+  const hrs = (sec) => (sec >= 5400 ? `${(sec / 3600).toFixed(sec >= 36000 ? 0 : 1)} h` : `${Math.round(sec / 60)} min`);
+  const respNote = m.i ? `at most ${num(r.cap)} kills/h (${num(m.ni || r.campN, 1)} per instance × ${S.runsPerHour} resets/h)`
+    : r.unique ? `at most ${num(r.cap, 2)} kills/h (one up at a time, ${hrs(r.resp)} respawn)`
+    : `at most ${num(r.cap)} kills/h if nothing else stood between kills (${num(r.campN, 1)} up × 3600 ÷ ${r.resp}s)`;
   return `<tr class="detail"><td colspan="11"><div class="det">
     <div>
       <h4>Per kill</h4>
@@ -325,14 +347,16 @@ function detail(r) {
       <h4 style="margin-top:14px">Per hour</h4>
       <table class="kv">
         <tr><td>Kill time</td><td>${num(r.ttk, 1)} s (${num(r.hp)} HP ÷ ${S.dps} DPS)</td></tr>
-        <tr><td>Walk between pulls</td><td>${num(r.walk, 1)} s (${num(r.spacing)} yd gap)</td></tr>
+        <tr><td>Walk between pulls</td><td>${num(r.walk, 1)} s (${num(r.walk * S.runSpeed)} yd to the next mob that's up)</td></tr>
         <tr><td>Loot</td><td>${S.lootTime} s</td></tr>
         <tr><td>Resting</td><td>${num(r.down * 100)}% of the time</td></tr>
-        <tr><td>Your pace</td><td>${num(r.pace)} kills/h</td></tr>
-        <tr><td>Respawn cap</td><td>${respNote}</td></tr>
+        <tr><td>Pace with a full camp</td><td>${num(r.free)} kills/h</td></tr>
+        <tr><td>Respawn limit</td><td>${respNote}</td></tr>
+        ${m.i ? "" : `<tr><td>Mobs up while you farm</td><td>${num(r.upAvg, 1)} of ${num(r.campN, 1)} on average</td></tr>`}
+        <tr><td>Kills per hour</td><td>${num(r.kph)}</td></tr>
         <tr><td><b>Gold per hour</b></td><td><b>${money(r.gph)}</b></td></tr>
       </table>
-      <p class="sub">Biggest camp: ${r.campN} of ${m.sp} known spawns${m.c ? ` in ${m.c.k} camp${m.c.k > 1 ? "s" : ""}` : ""}${m.c && m.c.x != null ? `, centred at ${m.c.x}, ${m.c.y}` : ""}. HP ${m.hs === "F" ? "recorded in WoW Forever combat logs" : "from Classic data"}.</p>
+      <p class="sub">Biggest camp: ${num(r.campN, 1)} up at once (of ${num(m.sp, 1)} across ${m.c ? `${m.c.k} camp${m.c.k > 1 ? "s" : ""}` : "the map"})${m.ss === "F" ? ", from de-duplicated WoW Forever spawn points" : ""}${m.c && m.c.x != null ? `, centred at ${m.c.x}, ${m.c.y}` : ""}. HP ${m.hs === "F" ? "recorded in WoW Forever combat logs" : "from Classic data"}.</p>
     </div>
     <div>
       <h4>Top drops by value</h4>

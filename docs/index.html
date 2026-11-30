@@ -44,6 +44,9 @@
       <label>Loot time per kill (s)
         <input id="lootTime" type="number" min="0" max="30" step="0.5">
       </label>
+      <label>Instance resets / hour <span class="hint" title="Instances don't respawn; you can enter at most 5 new instances per hour.">?</span>
+        <input id="runsPerHour" type="number" min="0" max="10" step="0.5">
+      </label>
     </div>
 
     <h2>Prices</h2>
@@ -127,7 +130,7 @@
   <section class="tablewrap" aria-label="Grinding spots">
     <div class="tablehead">
       <span id="count"></span>
-      <span class="legend"><b class="lim-dps">You</b> = your DPS is the limit · <b class="lim-resp">Respawn</b> = the camp runs dry first</span>
+      <span class="legend"><b class="lim-dps">You</b> = your killing speed is the limit · <b class="lim-resp">Respawn</b> = the camp is more than half empty at your pace</span>
     </div>
     <div class="scroll">
       <table id="tbl">
@@ -138,7 +141,7 @@
           <th data-k="hp">HP</th>
           <th data-k="ev" title="Expected value of one kill: coin + item drops (+ skinning if on)">Value / kill</th>
           <th data-k="evhp" title="Value per 1,000 HP of the mob: how efficiently your damage turns into gold">Value / 1k HP</th>
-          <th data-k="camp" title="Spawns in this mob's biggest camp (spawn points within 80 yd of each other)">Camp</th>
+          <th data-k="camp" title="Mobs up at once in the biggest camp (spawn points within 80 yd), after spawn pools and shared spawn points / all known">Camp</th>
           <th data-k="dens" title="Mobs per 100×100 yd in that camp">Density</th>
           <th data-k="ttk" title="Seconds to kill one at your DPS">Kill s</th>
           <th data-k="kph" title="Kills per hour: the lower of your pace and the camp's respawn rate">Kills / h</th>
@@ -153,14 +156,14 @@
   <section class="panel prose" id="how">
     <h2>How the numbers work</h2>
     <p><b>Value per kill</b> = average coin + Σ (expected count per kill × item value) for every item the mob can drop, including the random world-drop pools it rolls on. Item value is the vendor price, or the auction price after the AH cut when that's higher (setting above). Bind-on-pickup items always use the vendor price, and so do grey items.</p>
-    <p><b>Gold per hour</b> uses the mob's biggest camp: <i>N</i> spawn points within <i>A</i> square yards.</p>
-    <pre>kill time       = HP ÷ DPS
-walk per kill   = √(A ÷ N) ÷ run speed          (average gap between spawns)
-your pace       = 3600 × (1 − downtime) ÷ (kill time + walk + loot time)
-respawn cap     = N × 3600 ÷ respawn             (5 minutes by default; open world only)
-kills per hour  = min(your pace, respawn cap)
-gold per hour   = value per kill × kills per hour</pre>
-    <p>Dungeon and raid mobs don't respawn while you clear, so the respawn cap doesn't apply. Their gold per hour leaves out the time spent resetting the instance and walking back.</p>
+    <p><b>Gold per hour</b> uses the mob's biggest camp: <i>N</i> mobs up at once over <i>A</i> square yards. <i>N</i> counts real spawn points, weighted by how often each one holds this mob. Spawn pools that only allow a few up at once and spawn points shared at random with other mobs both count less than 1, and rares and bosses always count as 1.</p>
+    <p>Each kill leaves its spot empty for the whole respawn time. So the faster you kill, the fewer mobs are standing and the farther you walk to the next one. Kills per hour is the pace where those balance:</p>
+    <pre>mobs up at k kills/h = N − k × respawn ÷ 3600
+walk per kill        = √(A ÷ mobs up) ÷ run speed     (average gap between standing mobs)
+your pace            = 3600 × (1 − downtime) ÷ (HP ÷ DPS + loot time + walk)
+kills per hour       = the k where k = your pace(k)    (always below N × 3600 ÷ respawn)
+gold per hour        = value per kill × kills per hour</pre>
+    <p>The respawn is 5 minutes by default (settings above). Rares and bosses always use their own database timer, which is often several hours. Dungeon and raid mobs don't respawn, so they're capped at the mobs in one instance × instance resets per hour. That cap leaves out time spent resetting the instance and walking back.</p>
     <p><b>DPS presets</b> are rough sustained single-target numbers for a freshly dinged 60 in quest greens and a few dungeon blues, with no world buffs or consumables. They're estimates, not log data, so set your own DPS if you know it.</p>
     <h3>Data &amp; credits</h3>
     <ul>
