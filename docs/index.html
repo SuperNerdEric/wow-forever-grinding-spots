@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WoW Forever Grinding Spots — gold per hour for a fresh 60</title>
 <meta name="description" content="Filterable table of WoW Forever mobs ranked by expected value per kill, per HP and per hour, using spawn density, respawn timers and live auction prices.">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=5">
 <script>const whTooltips = {colorLinks: true, iconizeLinks: true, renameLinks: false};</script>
 <script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
 </head>
@@ -72,6 +72,9 @@
           <option value="1">20th percentile (typical cheap listing)</option>
           <option value="0">Lowest buyout</option>
         </select>
+      </label>
+      <label>Min. listed on AH <span class="hint" title="Items with fewer units listed than this use the vendor price: a few listings show asking prices, not what the item actually sells for.">?</span>
+        <input id="minListed" type="number" min="0" max="1000" step="1">
       </label>
       <label>AH cut %
         <input id="ahCut" type="number" min="0" max="50" step="1">
@@ -161,7 +164,7 @@
   <section class="panel prose" id="how">
     <h2>How the numbers work</h2>
     <p><b>Where drop rates come from.</b> WoW Forever is too new for complete loot data. Each drop rate and coin value starts as the average of two Classic emulator databases, cMaNGOS and VMaNGOS, which count like 20 kills. It's then blended with the kills WoW Forever players have recorded: <code>rate = (Forever drops + 20 × Classic rate) ÷ (Forever kills + 20)</code>. With no recorded kills a mob is pure Classic data, and the emulators sometimes give mobs loot they don't have in the game. Use the <i>Verified in Forever</i> filter to see only mobs with 20+ recorded kills. Guards and town NPCs are hidden by default, because their emulator loot is the least reliable.</p>
-    <p><b>Value per kill</b> = average coin + Σ (expected count per kill × item value) for every item the mob can drop, including the random world-drop pools it rolls on. Item value is the vendor price, or the auction price after the AH cut when that's higher (setting above). Bind-on-pickup items always use the vendor price, and so do grey items.</p>
+    <p><b>Value per kill</b> = average coin + Σ (expected count per kill × item value) for every item the mob can drop, including the random world-drop pools it rolls on. Item value is the vendor price, or the auction price after the AH cut when that's higher (setting above). Bind-on-pickup items, grey items, and items with fewer than 10 units listed (setting above) use the vendor price, because a handful of listings shows asking prices, not what an item actually sells for. Auction prices come from Blizzard's hourly WoW Forever snapshots. Pick your region and auction house; by default it's the busiest one.</p>
     <p><b>Gold per hour</b> uses the mob's biggest camp: <i>N</i> mobs up at once over <i>A</i> square yards. <i>N</i> counts real spawn points, weighted by how often each one holds this mob. Spawn pools that only allow a few up at once and spawn points shared at random with other mobs both count less than 1, and rares and bosses always count as 1.</p>
     <p>Each kill leaves its spot empty for the whole respawn time. So the faster you kill, the fewer mobs are standing and the farther you walk to the next one. Kills per hour is the pace where those balance:</p>
     <pre>mobs up at k kills/h = N − k × respawn ÷ 3600
@@ -182,6 +185,6 @@ gold per hour        = value per kill × kills per hour</pre>
     <p class="fine">A green dot <span class="fv">●</span> marks a number recorded in WoW Forever: combat-log HP, or coin per kill from 10+ kills. Drop rates come from forever-db, which switches each rate to WoW Forever counts once it has 20+ kills and uses Classic rates until then. Everything else is Classic data, which Forever mostly left unchanged. Rares count as one mob up at a time, on their database respawn timer (at least 2 hours). World of Warcraft is a trademark of Blizzard Entertainment. This site isn't affiliated with Blizzard, Wowhead or Booty Bay Broker.</p>
   </section>
 </main>
-<script src="app.js"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

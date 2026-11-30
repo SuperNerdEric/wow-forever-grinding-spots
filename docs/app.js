@@ -17,13 +17,13 @@ const PRESETS = {
 
 const DEFAULTS = {
   preset: "hunter", dps: 200, downtime: 12, eliteMult: 2, respawn: 300, useDbRespawn: false,
-  runSpeed: 7, lootTime: 4, runsPerHour: 5, priceMode: "best", region: "us", house: "", ahStat: "1", ahCut: 5,
+  runSpeed: 7, lootTime: 4, runsPerHour: 5, minListed: 10, priceMode: "best", region: "us", house: "", ahStat: "1", ahCut: 5,
   worldDrops: true, epics: true, skinning: false, guards: false, verified: false,
   q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", minCamp: 3,
   loc: ["world"], rank: ["0"],
   sortKey: "gph", sortAsc: false,
 };
-const STORE = "fgs-settings-v3";
+const STORE = "fgs-settings-v4";
 const PAGE = 150;
 const FV = '<span class="fv" title="Recorded in WoW Forever">●</span>';
 
@@ -40,7 +40,7 @@ function loadSettings() {
 }
 function saveSettings() { localStorage.setItem(STORE, JSON.stringify(S)); }
 
-const NUM = ["dps", "downtime", "eliteMult", "respawn", "runSpeed", "lootTime", "runsPerHour", "ahCut", "lmin", "lmax", "minCamp"];
+const NUM = ["dps", "downtime", "eliteMult", "respawn", "runSpeed", "lootTime", "runsPerHour", "minListed", "ahCut", "lmin", "lmax", "minCamp"];
 const BOOL = ["useDbRespawn", "worldDrops", "epics", "skinning", "guards", "verified"];
 const STR = ["preset", "priceMode", "region", "house", "ahStat", "q", "faction", "zone", "ctype"];
 
@@ -157,7 +157,8 @@ function itemValue(id) {
   const vendor = vendorPrice(id);
   if (S.priceMode === "vendor" || bop || quality === 0) return vendor;
   const p = PRICES.items && PRICES.items[S.house] && PRICES.items[S.house][id];
-  const ah = p ? p[+S.ahStat] * (1 - S.ahCut / 100) : null;
+  // Thin markets (a handful of listings) show asking prices, not what things sell for: use vendor.
+  const ah = p && p[2] >= S.minListed ? p[+S.ahStat] * (1 - S.ahCut / 100) : null;
   if (ah == null) return vendor;
   return S.priceMode === "ah" ? ah : Math.max(vendor, ah);
 }
@@ -346,6 +347,8 @@ function detail(r) {
   for (const [i, e, src] of m.d) contrib.push({ i, e, src, v: r.val(i) });
   if (S.skinning) for (const [i, e] of m.s) contrib.push({ i, e, src: "skin", v: r.val(i) });
   contrib.forEach((c) => (c.ev = c.e * c.v));
+  const rareEV = contrib.filter((c) => c.e < 0.03 && c.src !== "skin").reduce((a, c) => a + c.ev, 0) + r.world;
+  const rareShare = r.ev > 0 ? rareEV / r.ev : 0;
   contrib.sort((a, b) => b.ev - a.ev);
   const itemRows = contrib.slice(0, 14).map((c) => {
     const it = ITEMS[c.i] || ["Item " + c.i, 1];
@@ -367,6 +370,7 @@ function detail(r) {
         ${S.skinning ? `<tr><td>Skinning</td><td>${money(r.skin)}</td></tr>` : ""}
         <tr><td><b>Total</b></td><td><b>${money(r.ev)}</b></td></tr>
       </table>
+      <p class="sub">${Math.round(rareShare * 100)}% of this comes from drops under 3% chance (including world drops), so expect ${rareShare > 0.5 ? "very streaky" : rareShare > 0.25 ? "somewhat streaky" : "fairly steady"} income.</p>
       <h4 style="margin-top:14px">Per hour</h4>
       <table class="kv">
         <tr><td>Kill time</td><td>${num(r.ttk, 1)} s (${num(r.hp)} HP ÷ ${S.dps} DPS)</td></tr>
