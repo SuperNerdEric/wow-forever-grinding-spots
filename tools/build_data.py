@@ -59,9 +59,9 @@ CREATURE_TYPES = {1: "Beast", 2: "Dragonkin", 3: "Demon", 4: "Elemental", 5: "Gi
 class Loot:
     """Expected items per kill from cMaNGOS loot tables (vanilla loot mechanics)."""
 
-    def __init__(self, creature_rows, reference_rows, skinning_rows):
-        self.tables = {"c": defaultdict(list), "r": defaultdict(list), "s": defaultdict(list)}
-        for key, rows in (("c", creature_rows), ("r", reference_rows), ("s", skinning_rows)):
+    def __init__(self, creature_rows, reference_rows, skinning_rows, item_rows=()):
+        self.tables = {"c": defaultdict(list), "r": defaultdict(list), "s": defaultdict(list), "i": defaultdict(list)}
+        for key, rows in (("c", creature_rows), ("r", reference_rows), ("s", skinning_rows), ("i", item_rows)):
             for r in rows:
                 self.tables[key][r["entry"]].append(r)
         self.pools = {}       # ref id -> {item: expected count per roll}
@@ -114,6 +114,14 @@ class Loot:
         if loot_id:
             self._expand("c", loot_id, 1.0, acc, pools)
         return acc, pools
+
+    def container(self, item_id):
+        """Expected items from opening one container (Oozing Bag ...), or None if it has no loot table."""
+        if item_id not in self.tables["i"]:
+            return None
+        acc = defaultdict(float)
+        self._expand("i", item_id, 1.0, acc, None)
+        return acc
 
     def skinning(self, skin_id):
         acc = defaultdict(float)
@@ -457,18 +465,20 @@ def main():
     fdb = json.load(gzip.open(os.path.join(RAW, "forever.json.gz"), "rt", encoding="utf-8"))
     print("reading cMaNGOS ...")
     cm = sqldump.read_tables(os.path.join(RAW, "cmangos.sql.gz"), [
-        "creature_template", "creature", "item_template", "creature_loot_template",
+        "creature_template", "creature", "item_template", "creature_loot_template", "item_loot_template",
         "reference_loot_template", "skinning_loot_template", "creature_spawn_entry", "pool_creature",
         "pool_creature_template", "pool_template", "pool_pool", "spawn_group", "spawn_group_spawn",
         "spawn_group_entry"])
     ctpl = {r["Entry"]: r for r in cm["creature_template"]}
     citem = {r["entry"]: r for r in cm["item_template"]}
     cspawns = spawn_weights(cm)
-    loot = Loot(cm["creature_loot_template"], cm["reference_loot_template"], cm["skinning_loot_template"])
+    loot = Loot(cm["creature_loot_template"], cm["reference_loot_template"], cm["skinning_loot_template"],
+                cm["item_loot_template"])
 
     print("reading VMaNGOS ...")
     vm = sqldump.read_tables(os.path.join(RAW, "vmangos.sql.gz"), [
-        "creature_template", "creature_loot_template", "reference_loot_template", "skinning_loot_template"])
+        "creature_template", "creature_loot_template", "reference_loot_template", "skinning_loot_template",
+        "item_loot_template"])
 
     def patch_ok(rows):  # VMaNGOS keeps every patch's version; take patch 1.12 (10)
         return [r for r in rows if r.get("patch_min", 0) <= 10 <= r.get("patch_max", 10)]
@@ -477,7 +487,7 @@ def main():
         if r["patch"] <= 10 and (r["entry"] not in vtpl or r["patch"] > vtpl[r["entry"]]["patch"]):
             vtpl[r["entry"]] = r
     vloot = Loot(patch_ok(vm["creature_loot_template"]), patch_ok(vm["reference_loot_template"]),
-                 patch_ok(vm["skinning_loot_template"]))
+                 patch_ok(vm["skinning_loot_template"]), patch_ok(vm["item_loot_template"]))
     del vm
 
     print("reading EG Link Forever loot ...")
@@ -794,6 +804,29 @@ def main():
         pools_out[ref] = [[i, round(e, 6)] for i, e in p.items() if e > 0]
         used_items.update(i for i, _ in pools_out[ref])
 
+    # ---- containers: openable drops (Oozing Bag, Scum Covered Bag ...) carry no sell price of their
+    # own; the page values them by what's inside, averaged over the emulators that have a loot table.
+    containers = {}
+    todo = sorted(used_items)
+    while todo:
+        i = todo.pop()
+        if i in containers:
+            continue
+        found = [c for c in (loot.container(i), vloot.container(i)) if c is not None]
+        if not found:
+            continue
+        acc = defaultdict(float)
+        for c in found:
+            for j, e in c.items():
+                acc[j] += e / len(found)
+        contents = [[j, round(e, 6)] for j, e in sorted(acc.items(), key=lambda kv: -kv[1]) if round(e, 6) > 0]
+        if contents:
+            containers[i] = contents
+            for j, _ in contents:
+                if j not in used_items:
+                    used_items.add(j)
+                    todo.append(j)  # a container inside a container
+
     # ---- items
     fitem = fdb["item"]
     items = {}
@@ -812,10 +845,10 @@ def main():
     os.makedirs(OUT, exist_ok=True)
     meta = {
         "built": fdb.get("meta", {}).get("build"),
-        "mobs": len(mobs), "items": len(items), "pools": len(pools_out),
+        "mobs": len(mobs), "items": len(items), "pools": len(pools_out), "containers": len(containers),
     }
     with open(os.path.join(OUT, "mobs.json"), "w", encoding="utf-8") as f:
-        json.dump({"meta": meta, "mobs": mobs, "pools": pools_out}, f, separators=(",", ":"))
+        json.dump({"meta": meta, "mobs": mobs, "pools": pools_out, "bags": containers}, f, separators=(",", ":"))
     with open(os.path.join(OUT, "items.json"), "w", encoding="utf-8") as f:
         json.dump(items, f, separators=(",", ":"))
     print(json.dumps(meta))

@@ -2,7 +2,7 @@
 
 A static GitHub Pages site that ranks WoW Forever mobs for a fresh level 60 by:
 
-- **value per kill** (coin + expected item drops, including world-drop pools, plus optional skinning),
+- **value per kill** (coin + expected item drops, including world-drop pools and the expected contents of openable bags such as Oozing Bag, plus optional skinning),
 - **value per 1,000 HP** (how well your damage turns into gold),
 - **gold per hour**, which takes camp density and a 5-minute respawn into account (formula below).
 
@@ -42,7 +42,7 @@ cMaNGOS often fixes each spawn point of a mixed camp to one mob, while in WoW Fo
 | What | Source | Licence |
 |---|---|---|
 | WoW Forever NPCs, ranks, spawn points, zones, dungeons, coin per kill, drop rates (Forever counts after 20 kills) | [forever-db](https://github.com/foreverfraddons/forever-db) | GPL-3.0 (Drop Tables data CC BY-SA 4.0) |
-| Loot mechanics, world-drop pools, stack sizes, HP, respawn timers, vendor prices, BoP flags | [cMaNGOS classic-db](https://github.com/cmangos/classic-db) | GPL-3.0 |
+| Loot mechanics, world-drop pools, bag contents, stack sizes, HP, respawn timers, vendor prices, BoP flags | [cMaNGOS classic-db](https://github.com/cmangos/classic-db) | GPL-3.0 |
 | WoW Forever combat-log max HP | [EG Link output](https://github.com/JIVESCORP/eg-link-output-wowf), Data from Efficient Games, CC BY 4.0 | CC BY 4.0 |
 | Auction prices, Forever vendor prices | Blizzard Battle.net API (`dynamic-forever-*`, `static-forever-*`) | Blizzard API terms |
 

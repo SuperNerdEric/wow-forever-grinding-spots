@@ -28,7 +28,7 @@ const PAGE = 150;
 const FV = '<span class="fv" title="Recorded in WoW Forever">●</span>';
 
 let S = loadSettings();
-let DB = null, ITEMS = {}, POOLS = {}, PRICES = {}, SELL = {};
+let DB = null, ITEMS = {}, POOLS = {}, BAGS = {}, PRICES = {}, SELL = {};
 let rows = [], shown = PAGE, openId = null;
 
 const $ = (id) => document.getElementById(id);
@@ -142,6 +142,7 @@ async function init() {
     return;
   }
   POOLS = DB.pools;
+  BAGS = DB.bags || {};
   try { SELL = await getJSON("data/forever_items.json"); } catch { SELL = {}; }
   await loadPrices();
 
@@ -162,7 +163,15 @@ function vendorPrice(id) {
   return it && it[2] ? it[2] : 0;
 }
 
-function itemValue(id) {
+// Containers (Oozing Bag ...) are worth what's inside, unless the bag itself sells for more.
+function itemValue(id, depth = 0) {
+  const base = sellValue(id);
+  const bag = depth < 3 && BAGS[id];
+  if (!bag) return base;
+  return Math.max(base, bag.reduce((a, [i, e]) => a + e * itemValue(i, depth + 1), 0));
+}
+
+function sellValue(id) {
   const it = ITEMS[id];
   if (!it) return 0;
   const [, quality, , bop] = it;
@@ -550,7 +559,7 @@ function detail(r) {
   const itemRows = contrib.slice(0, 14).map((c) => {
     const it = ITEMS[c.i] || ["Item " + c.i, 1];
     const chance = c.e >= 1 ? `${c.e.toFixed(2)} per kill` : `${(c.e * 100).toFixed(c.e < 0.01 ? 2 : 1)}%`;
-    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : c.src === "F" ? " " + FV : ""}</td>
+    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : c.src === "F" ? " " + FV : ""}${BAGS[c.i] ? ' <span class="sub" title="Valued by its expected contents">opened</span>' : ""}</td>
       <td>${chance}</td><td>${money(c.v)}</td><td>${money(c.ev)}</td></tr>`;
   }).join("");
   const hrs = (sec) => (sec >= 5400 ? `${(sec / 3600).toFixed(sec >= 36000 ? 0 : 1)} h` : `${Math.round(sec / 60)} min`);
