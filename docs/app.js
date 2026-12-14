@@ -617,17 +617,53 @@ function spotDetail(r) {
   const list = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])
     .map(([m, n]) => `${link(m)}${badges(m)} (${num(n, n % 1 ? 1 : 0)} up)`).join(", ");
   const skipped = list(r.skipped), passed = list(r.passed);
+
+  // One average kill in this spot: each mob's loot weighted by its share of the kills.
+  let coin = 0, items = 0, world = 0, skin = 0;
+  const agg = new Map(); // item -> { e: expected per kill here, from: Set of mobs, f: all rates from Forever }
+  const add = (i, e, m, src) => {
+    let a = agg.get(i);
+    if (!a) { a = { i, e: 0, from: new Set(), src, skin: src === "skin" }; agg.set(i, a); }
+    a.e += e; a.from.add(m); if (src !== a.src) a.src = ""; // marker only when every mob's rate has the same source
+  };
+  for (const [m, n] of r.mobs) {
+    const share = n / r.N, st = r.statOf(m);
+    coin += share * m.g; items += share * st.items; world += share * st.world; skin += share * st.skin;
+    for (const [i, e, src] of m.d) add(i, share * e, m, src);
+    if (S.skinning) for (const [i, e] of m.s) add(i, share * e, m, "skin");
+  }
+  const contrib = [...agg.values()];
+  contrib.forEach((c) => { c.v = r.val(c.i); c.ev = c.e * c.v; });
+  const rareEV = contrib.filter((c) => c.e < 0.03 && !c.skin).reduce((a, c) => a + c.ev, 0) + world;
+  const rareShare = r.ev > 0 ? rareEV / r.ev : 0;
+  contrib.sort((a, b) => b.ev - a.ev);
+  const allMobs = r.mobs.length;
+  const itemRows = contrib.slice(0, 20).map((c) => {
+    const it = ITEMS[c.i] || ["Item " + c.i, 1];
+    const chance = c.e >= 1 ? `${c.e.toFixed(2)} per kill` : `${(c.e * 100).toFixed(c.e < 0.01 ? 2 : 1)}%`;
+    const from = allMobs > 1 ? `<div class="sub">${c.from.size === allMobs ? "all mobs here" : [...c.from].map((m) => esc(m.n)).join(", ")}${c.skin ? " · skinning" : ""}</div>` : c.skin ? ' <span class="sub">skinning</span>' : "";
+    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "F" ? " " + FV : c.src === "W" ? " " + WV : ""}${BAGS[c.i] ? ' <span class="sub" title="Valued by its expected contents">opened</span>' : ""}${from}</td>
+      <td>${chance}</td><td>${money(c.v)}</td><td>${money(c.ev)}</td><td>${money(c.ev * r.kph)}</td></tr>`;
+  }).join("");
+
   return `<tr class="detail"><td colspan="11"><div class="det">
     <div>
       <h4>Mobs in this spot</h4>
       <table><thead><tr><th class="l">Mob</th><th>Lvl</th><th>Up</th><th>Kills</th><th>HP</th><th>Value / kill</th></tr></thead><tbody>${mobRows}</tbody></table>
-      <p class="sub">Every spawn point within ${r.r} yd of ${r.sp.px != null ? `${r.sp.px}, ${r.sp.py}` : "the centre"}, weighted by how often it holds each mob. Kills are split in proportion to how many of each are up. Switch to Mobs view for each mob's loot.</p>
+      <p class="sub">Every spawn point within ${r.r} yd of ${r.sp.px != null ? `${r.sp.px}, ${r.sp.py}` : "the centre"}, weighted by how often it holds each mob. Kills are split in proportion to how many of each are up.</p>
       ${r.alts.length ? `<p class="sub"><b>Same mobs elsewhere:</b> ${r.alts.slice(0, 8).map((a) => `${a.sp.px != null ? `${a.sp.px}, ${a.sp.py}` : "?"}${a.sp.zone && a.sp.zone !== r.zone ? ` (${esc(a.sp.zone)})` : ""} ${money(a.gph)}/h`).join(" · ")}${r.alts.length > 8 ? ` · and ${r.alts.length - 8} more` : ""}</p>` : ""}
       ${passed ? `<p class="sub"><b>Walk past:</b> ${passed}. Killing them too would earn less per hour than skipping them.</p>` : ""}
       ${skipped ? `<p class="sub"><span class="warnt">Also here, filtered out:</span> ${skipped}. Not counted, but they're standing in the spot.</p>` : ""}
-    </div>
-    <div>
-      <h4>Per hour</h4>
+      <h4 style="margin-top:14px">Average kill here</h4>
+      <table class="kv">
+        <tr><td>Coin</td><td>${money(coin)}</td></tr>
+        <tr><td>Mob-specific drops</td><td>${money(items)}</td></tr>
+        <tr><td>World drops</td><td>${S.worldDrops ? money(world) : '<span class="dim">off</span>'}</td></tr>
+        ${S.skinning ? `<tr><td>Skinning</td><td>${money(skin)}</td></tr>` : ""}
+        <tr><td><b>Total</b></td><td><b>${money(r.ev)}</b></td></tr>
+      </table>
+      <p class="sub">${Math.round(rareShare * 100)}% of this comes from drops under 3% chance per kill here (including world drops), so expect ${rareShare > 0.5 ? "very streaky" : rareShare > 0.25 ? "somewhat streaky" : "fairly steady"} income.</p>
+      <h4 style="margin-top:14px">Per hour</h4>
       <table class="kv">
         <tr><td>Average kill time</td><td>${num(r.ttk, 1)} s (${num(r.hp)} HP ÷ ${S.dps} DPS)</td></tr>
         <tr><td>Walk between pulls</td><td>${num(r.walk, 1)} s (${num(r.walk * S.runSpeed)} yd to the next mob that's up)</td></tr>
@@ -641,6 +677,12 @@ function spotDetail(r) {
         <tr><td><b>Gold per hour</b></td><td><b>${money(r.gph)}</b></td></tr>
       </table>
       <p class="sub">The radius is the smallest of ${SPOTS.radii.join(", ")} yd that gets 95% of this spot's best gold per hour: past it, more mobs don't keep you any busier. Area ${num(r.area)} yd² (the spawns' outline plus 20 yd).</p>
+    </div>
+    <div>
+      <h4>Top drops by value</h4>
+      <p class="sub">Chance per kill in this spot: each mob's drop rate × its share of the kills, added up over the mobs that drop it. Open a mob in Mobs view for its own rates.</p>
+      <table><thead><tr><th class="l">Item</th><th>Chance</th><th>Value</th><th>Per kill</th><th>Per hour</th></tr></thead><tbody>${itemRows || '<tr><td class="l dim" colspan="5">No item drops recorded.</td></tr>'}</tbody></table>
+      ${contrib.length > 20 ? `<p class="sub">Showing the top 20 of ${contrib.length} items.</p>` : ""}
     </div>
   </div></td></tr>`;
 }
