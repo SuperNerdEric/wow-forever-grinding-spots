@@ -119,6 +119,50 @@ class Loot:
         return acc
 
 
+# ----------------------------------------------------------------------------- world drops
+PEERS_MIN = 5  # Classic mobs needed before their average world-drop rolls are used
+
+
+def rank_group(rank):
+    return {1: "e", 2: "re", 3: "b", 4: "r"}.get(rank, "n")  # rares' tables have high-chance blue pools
+
+
+def borrow_world_drops(mobs, all_pools, used_pools):
+    """Give WoW Forever-only mobs (no emulator loot table) the world-drop pools of Classic mobs like them.
+
+    Random world drops (greens, blues, cloth, potions) are about half a level-60 mob's vendor value, and
+    a few hundred recorded kills only ever catch a handful of them. Peers are Classic mobs at the same
+    max level, creature type and rank group, in the open world only (instance loot tables carry their
+    own trash and boss pools, so Forever-only instance mobs are left alone); each pool's rolls are
+    averaged over all peers, counting 0 for peers without it. With too few peers, widen to any type, then +-1 and +-2 levels. World-drop
+    items already in a mob's direct drops are removed so they aren't counted twice."""
+    peers = defaultdict(list)
+    for m in mobs:
+        if m["em"] and not m["i"]:
+            g = rank_group(m["r"])
+            peers[(m["l"][1], m["t"], g)].append(m)
+            peers[(m["l"][1], None, g)].append(m)
+    for m in mobs:
+        if m["em"] or m["i"]:
+            continue
+        lvl, g = m["l"][1], rank_group(m["r"])
+        group = None
+        for key in [(lvl, m["t"], g), (lvl, None, g)] + [(lvl + d, None, g) for d in (-1, 1, -2, 2)]:
+            if len(peers.get(key, [])) >= PEERS_MIN:
+                group = peers[key]
+                break
+        if not group:
+            continue
+        rolls = defaultdict(float)
+        for p in group:
+            for ref, r in p["p"]:
+                rolls[ref] += r / len(group)
+        m["p"] = [[ref, round(r, 5)] for ref, r in sorted(rolls.items()) if round(r, 5) > 0]
+        used_pools.update(ref for ref, _ in m["p"])
+        pooled = {i for ref, _ in m["p"] for i in all_pools.get(ref, {})}
+        m["d"] = [x for x in m["d"] if x[0] not in pooled]
+
+
 # ----------------------------------------------------------------------------- geometry
 def convex_hull(pts):
     pts = sorted(set(pts))
@@ -369,11 +413,13 @@ def main():
                 eg_hp[int(k)].extend(int(x) for x in vals if x)
     # Forever max HP = base HP for the level x the creature's hpMultiplier. Learn the base per level
     # from mobs with both, so mobs never seen in a combat log (most of Mount Hyjal) still get HP.
-    eg_mult = {}
+    eg_mult, eg_type = {}, {}  # (creature type: same ids as cMaNGOS, used for mobs cMaNGOS lacks)
     for f in sorted(glob.glob(os.path.join(RAW, "eg", "data", "wowf", "*", "creature_details.enUS.json"))):
         for k, v in json.load(open(f, encoding="utf-8"))["creatures"].items():
             if v.get("hpMultiplier"):
                 eg_mult[int(k)] = v["hpMultiplier"]
+            if v.get("type"):
+                eg_type[int(k)] = v["type"]
     lvl_base = defaultdict(list)
     for f in glob.glob(os.path.join(RAW, "eg", "data", "wowf", "*", "creatures.json")):
         for k, v in json.load(open(f, encoding="utf-8"))["creatures"].items():
@@ -434,7 +480,8 @@ def main():
         if fdb.get("nfac", {}).get(sid) == "AH":
             continue  # friendly to everyone
         t = ctpl.get(npc)
-        ctype = CREATURE_TYPES.get(t["CreatureType"], "Other") if t else None
+        ctype = CREATURE_TYPES.get(t["CreatureType"] if t else eg_type.get(npc), "Other") \
+            if t or npc in eg_type else None
         if ctype in ("Critter", "Totem"):
             continue
         # ---- rank: take the rarer label when sources disagree (forever-db, cMaNGOS, Forever recordings)
@@ -574,7 +621,7 @@ def main():
             share = (dk - de - du) / (dk - du) if dk - du >= 10 else 1.0  # corpses that had loot
             obs_qty = {i: q * share for i, q in eg_qty[npc].items()}
             fk = W
-        elif n_dt >= PRIOR_KILLS and emus:
+        elif n_dt >= PRIOR_KILLS:  # (for Forever-only mobs these rates are also the prior: same rate, now labelled F)
             for i, ch in fdrops_all.get(npc, {}).items():
                 if ch:
                     obs_qty[i] = ch / 10000.0 * n_dt
@@ -627,6 +674,8 @@ def main():
             if loc:  # camp centre in map % (like in-game / Wowhead coordinates)
                 rec["c"]["x"], rec["c"]["y"] = loc[1], loc[2]
         mobs.append(rec)
+
+    borrow_world_drops(mobs, all_pools, used_pools)
 
     # pools: keep only used ones, and their items
     pools_out = {}

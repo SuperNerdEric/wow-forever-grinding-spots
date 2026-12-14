@@ -3,7 +3,7 @@
   forever-db  latest release forever.json.gz   (GPL-3.0)      github.com/foreverfraddons/forever-db
   cMaNGOS     classic-db Full_DB dump           (GPL-3.0)      github.com/cmangos/classic-db
   VMaNGOS     world database snapshot           (GPL-2.0+)     github.com/vmangos/core
-  EG Link     wowf creatures/loot.json per build (CC BY 4.0)   github.com/JIVESCORP/eg-link-output-wowf
+  EG Link     wowf creatures/loot/creature_details per build (CC BY 4.0)   github.com/JIVESCORP/eg-link-output-wowf
 """
 import gzip
 import json
@@ -56,7 +56,8 @@ def main():
     tree = gh_json("https://api.github.com/repos/JIVESCORP/eg-link-output-wowf/git/trees/main?recursive=1")
     for t in tree["tree"]:
         p = t["path"]
-        if p.startswith("data/wowf/") and (p.endswith("/creatures.json") or p.endswith("/loot.json")):
+        if p.startswith("data/wowf/") and p.endswith(("/creatures.json", "/loot.json",
+                                                       "/creature_details.enUS.json")):
             fetch("https://raw.githubusercontent.com/JIVESCORP/eg-link-output-wowf/main/" + p,
                   os.path.join(RAW, "eg", *p.split("/")))
 
