@@ -253,7 +253,38 @@ def camp_stats(spawns):
     return {"n": n, "area": round(area), "cx": cx, "cy": cy, "resp": resp, "clusters": len(cl), "points": len(best)}
 
 
-def build_spots(spot_pts, to_map, umap):
+def shared_spawn_groups(fdb, ctpl, cspawns):
+    """Mobs that share their spawn points in WoW Forever: {npc: (member npcs, ...)}.
+
+    forever-db gives every mob of a mixed camp the same spawn list when its points can spawn either
+    mob (Warpwood Moss Flayer / Shredder, Ember Worg / Venomtip Scorpid ...). cMaNGOS often fixes
+    each of those points to one mob instead, which puts a mob only in part of its real range. Only
+    open-world normal and elite mobs with cMaNGOS spawns are grouped; rares keep their own spawns."""
+    by_list = defaultdict(list)
+    for sid, n in fdb["npc"].items():
+        npc = int(sid)
+        spw = fdb["spw"].get("c" + sid)
+        t = ctpl.get(npc)
+        if not spw or not cspawns.get(npc) or (n + [None] * 5)[4] not in (0, 1, None) or (t and t["Rank"] not in (0, 1)):
+            continue
+        if any(m in INSTANCES for m, *_ in cspawns[npc]):
+            continue  # dungeon and raid packs are fixed
+        by_list[json.dumps(spw)].append(npc)
+    return {npc: tuple(g) for g in by_list.values() if len(g) > 1 for npc in g}
+
+
+def shared_spawns(group, cspawns):
+    """Every cMaNGOS point of the group's mobs, each held by each member 1/len(group) of the time."""
+    tot, resp = defaultdict(float), {}
+    for npc in group:
+        for m, x, y, w, rs in cspawns.get(npc, []):
+            k = (m, round(x, 1), round(y, 1))
+            tot[k] += w
+            resp[k] = rs
+    return [(m, x, y, min(1.0, w) / len(group), resp[(m, x, y)]) for (m, x, y), w in tot.items()]
+
+
+def build_spots(spot_pts, to_map, umap, mob_umap):
     """Candidate mixed spots: discs of several radii around each SPOT_CELL grid cell's spawn centroid.
 
     The page picks each candidate's radius with the gold/hour model (the smallest radius that gets
@@ -294,7 +325,13 @@ def build_spots(spot_pts, to_map, umap):
                 for d, p in near:
                     if lo < d <= r:
                         ring[(p[2], ri)] += p[3]
-            loc = to_map(m, cx, cy)
+            # Zone maps overlap at their edges (Mount Hyjal's covers the north of Felwood): use the
+            # map most of the nearby mobs are seen on in WoW Forever, when it holds the centre.
+            vote = defaultdict(float)
+            for d, p in near:
+                if d <= SPOT_RADII[2] and p[2] in mob_umap:
+                    vote[mob_umap[p[2]]] += p[3]
+            loc = to_map(m, cx, cy, max(vote, key=vote.get) if vote else None)
             zone = (umap.get(str(loc[0])) or [""])[0] if loc else ""
             if zone not in zone_ix:
                 zone_ix[zone] = len(zones)
@@ -526,7 +563,9 @@ def main():
     ind = fdb.get("ind", {})
 
     all_pools = {}
+    shared = shared_spawn_groups(fdb, ctpl, cspawns)
     spot_pts = defaultdict(list)  # map -> [(x, y, npc, weight)] for mixed spots
+    mob_umap = {}  # npc -> uiMap holding most of its WoW Forever map spots
     mobs = []
     used_items = set()
     used_pools = set()
@@ -558,10 +597,12 @@ def main():
 
         # ---- spawns: cMaNGOS spawn points weighted by how often each is up (pools, shared spawn
         # points, spawn groups). forever-db's merged list repeats one spawn from several sources, so it
-        # is only used, de-duplicated, for mobs cMaNGOS doesn't have (WoW Forever additions).
+        # is only used, de-duplicated, for mobs cMaNGOS doesn't have (WoW Forever additions). Where
+        # forever-db shows several mobs sharing one spawn list, they share all their cMaNGOS points.
         sp_by_map = defaultdict(list)  # map -> [(x, y, weight, respawn)]
         src_spawn = "C"
-        for m, x, y, w, rs in cspawns.get(npc, []):
+        group = shared.get(npc) if rank in (0, 1) else None
+        for m, x, y, w, rs in (shared_spawns(group, cspawns) if group else cspawns.get(npc, [])):
             sp_by_map[m].append((x, y, w, rs))
         if not sp_by_map:
             src_spawn = "F"
@@ -727,6 +768,10 @@ def main():
             "s": [[i, round(c, 4)] for i, c in skin.items()],
             "sp": round(spawns_total, 1), "rs": respawn, "ss": src_spawn,
         }
+        if group:
+            rec["sh"] = [g for g in group if g != npc]  # shares its spawn points with these mobs
+        if best:
+            mob_umap[npc] = best
         if inst:
             rec["ni"] = round(on_map, 1)  # expected up per instance
         if camp:
@@ -776,7 +821,7 @@ def main():
     print(json.dumps(meta))
 
     print("building mixed spots ...")
-    spots = build_spots(spot_pts, to_map, umap)
+    spots = build_spots(spot_pts, to_map, umap, mob_umap)
     with open(os.path.join(OUT, "spots.json"), "w", encoding="utf-8") as f:
         json.dump({"built": meta["built"], "radii": SPOT_RADII, **spots}, f, separators=(",", ":"))
     print(f"{len(spots['spots'])} candidate spots")

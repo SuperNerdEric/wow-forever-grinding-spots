@@ -321,21 +321,32 @@ function computeSpots() {
       }
       if (!comp.size) { curve.push(null); continue; }
       // You can walk past mobs that aren't worth their kill time: add mob types best value per
-      // second first, and keep the set that makes the most gold per hour.
-      const order = [...comp.keys()].sort((a, b) => {
-        const x = statOf(a), y = statOf(b);
-        return (y.ev * (1 - y.down)) / y.busy - (x.ev * (1 - x.down)) / x.busy;
-      });
+      // second first, and keep the set that makes the most gold per hour. Mobs sharing spawn points
+      // (m.sh) go in or out together: a point you walk past keeps its mob and never turns into the other.
+      const units = new Map();
+      for (const m of comp.keys()) {
+        const k = m.sh ? [m.id, ...m.sh].sort((a, b) => a - b).join(",") : String(m.id);
+        if (!units.has(k)) units.set(k, []);
+        units.get(k).push(m);
+      }
+      const rate = (u) => {
+        let e = 0, b = 0;
+        for (const m of u) { const st = statOf(m), n = comp.get(m); e += n * st.ev * (1 - st.down); b += n * st.busy; }
+        return e / b;
+      };
+      const order = [...units.values()].sort((a, b) => rate(b) - rate(a));
       let N = 0, sEv = 0, sBusy = 0, sDown = 0, sResp = 0, c = null;
       for (let i = 0; i < order.length; i++) {
-        const st = statOf(order[i]), n = comp.get(order[i]);
-        N += n; sEv += n * st.ev; sBusy += n * st.busy; sDown += n * st.down; sResp += n * st.resp;
+        for (const m of order[i]) {
+          const st = statOf(m), n = comp.get(m);
+          N += n; sEv += n * st.ev; sBusy += n * st.busy; sDown += n * st.down; sResp += n * st.resp;
+        }
         const ev = sEv / N, busy = sBusy / N, down = sDown / N, resp = sResp / N;
         const r = worldRate(N, sp.areas[ri], busy, down, resp);
         if (!c || ev * r.kph > c.gph) c = { ri, N, ev, busy, down, resp, k: i + 1, ...r, gph: ev * r.kph };
       }
-      const kill = new Map(order.slice(0, c.k).map((m) => [m, comp.get(m)]));
-      const passed = new Map(order.slice(c.k).map((m) => [m, comp.get(m)]));
+      const kill = new Map(order.slice(0, c.k).flat().map((m) => [m, comp.get(m)]));
+      const passed = new Map(order.slice(c.k).flat().map((m) => [m, comp.get(m)]));
       Object.assign(c, { other, area: sp.areas[ri], comp: kill, passed, skipped: new Map(skipped) });
       curve.push(c);
       if (!best || c.gph > best.gph) best = c;
@@ -569,7 +580,7 @@ function detail(r) {
         <tr><td>Kills per hour</td><td>${num(r.kph)}</td></tr>
         <tr><td><b>Gold per hour</b></td><td><b>${money(r.gph)}</b></td></tr>
       </table>
-      <p class="sub">Biggest camp: ${num(r.campN, 1)} up at once (of ${num(m.sp, 1)} across ${m.c ? `${m.c.k} camp${m.c.k > 1 ? "s" : ""}` : "the map"})${m.ss === "F" ? ", from de-duplicated WoW Forever spawn points" : m.ss === "M" ? ", from WoW Forever map spots" : ""}${m.c && m.c.x != null ? `, centred at ${m.c.x}, ${m.c.y}` : ""}. HP ${m.hs === "F" ? "recorded in WoW Forever combat logs" : m.hs === "E" ? "worked out from WoW Forever's HP multiplier for this mob" : "from Classic data"}.</p>
+      <p class="sub">Biggest camp: ${num(r.campN, 1)} up at once (of ${num(m.sp, 1)} across ${m.c ? `${m.c.k} camp${m.c.k > 1 ? "s" : ""}` : "the map"})${m.ss === "F" ? ", from de-duplicated WoW Forever spawn points" : m.ss === "M" ? ", from WoW Forever map spots" : ""}${m.c && m.c.x != null ? `, centred at ${m.c.x}, ${m.c.y}` : ""}.${m.sh ? ` In WoW Forever its spawn points also spawn ${m.sh.map((id) => { const o = DB.mobs.find((x) => x.id === id); return o ? esc(o.n) : `NPC ${id}`; }).join(" and ")}, so each point counts as 1 ÷ ${m.sh.length + 1} of this mob. Spots view counts them together.` : ""} HP ${m.hs === "F" ? "recorded in WoW Forever combat logs" : m.hs === "E" ? "worked out from WoW Forever's HP multiplier for this mob" : "from Classic data"}.</p>
     </div>
     <div>
       <h4>Top drops by value</h4>
