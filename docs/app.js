@@ -383,7 +383,7 @@ function detail(r) {
         <tr><td>Kills per hour</td><td>${num(r.kph)}</td></tr>
         <tr><td><b>Gold per hour</b></td><td><b>${money(r.gph)}</b></td></tr>
       </table>
-      <p class="sub">Biggest camp: ${num(r.campN, 1)} up at once (of ${num(m.sp, 1)} across ${m.c ? `${m.c.k} camp${m.c.k > 1 ? "s" : ""}` : "the map"})${m.ss === "F" ? ", from de-duplicated WoW Forever spawn points" : ""}${m.c && m.c.x != null ? `, centred at ${m.c.x}, ${m.c.y}` : ""}. HP ${m.hs === "F" ? "recorded in WoW Forever combat logs" : "from Classic data"}.</p>
+      <p class="sub">Biggest camp: ${num(r.campN, 1)} up at once (of ${num(m.sp, 1)} across ${m.c ? `${m.c.k} camp${m.c.k > 1 ? "s" : ""}` : "the map"})${m.ss === "F" ? ", from de-duplicated WoW Forever spawn points" : m.ss === "M" ? ", from WoW Forever map spots" : ""}${m.c && m.c.x != null ? `, centred at ${m.c.x}, ${m.c.y}` : ""}. HP ${m.hs === "F" ? "recorded in WoW Forever combat logs" : m.hs === "E" ? "worked out from WoW Forever's HP multiplier for this mob" : "from Classic data"}.</p>
     </div>
     <div>
       <h4>Top drops by value</h4>

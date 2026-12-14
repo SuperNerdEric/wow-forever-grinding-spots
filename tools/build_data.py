@@ -367,6 +367,22 @@ def main():
             eg_cls[int(k)].update(v.get("classifications", []))
             for lvl, vals in v.get("combatLog", {}).get("maxHealth", {}).items():
                 eg_hp[int(k)].extend(int(x) for x in vals if x)
+    # Forever max HP = base HP for the level x the creature's hpMultiplier. Learn the base per level
+    # from mobs with both, so mobs never seen in a combat log (most of Mount Hyjal) still get HP.
+    eg_mult = {}
+    for f in sorted(glob.glob(os.path.join(RAW, "eg", "data", "wowf", "*", "creature_details.enUS.json"))):
+        for k, v in json.load(open(f, encoding="utf-8"))["creatures"].items():
+            if v.get("hpMultiplier"):
+                eg_mult[int(k)] = v["hpMultiplier"]
+    lvl_base = defaultdict(list)
+    for f in glob.glob(os.path.join(RAW, "eg", "data", "wowf", "*", "creatures.json")):
+        for k, v in json.load(open(f, encoding="utf-8"))["creatures"].items():
+            mult = eg_mult.get(int(k))
+            for lvl, vals in v.get("combatLog", {}).get("maxHealth", {}).items():
+                vals = [int(x) for x in vals if x]
+                if mult and vals:
+                    lvl_base[int(lvl)].append(sorted(vals)[len(vals) // 2] / mult)
+    lvl_base = {l: sorted(v)[len(v) // 2] for l, v in lvl_base.items() if len(v) >= 3}
 
     # forever-db drop table: item -> [[npc, chance/10000]] ; invert for mobs we keep
     fdrops = defaultdict(dict)
@@ -385,6 +401,7 @@ def main():
     umap = fdb.get("umap", {})
     # uiMap world bounds: [uiMap, continent, area, ..., minX, minY, minZ, maxX, maxY, maxZ]
     bounds = [v for v in fdb.get("umaa", {}).values()]
+    bounds_by_map = {str(b[0]): b for b in bounds}
 
     def to_map(cont, x, y, prefer=None):
         """World yards -> (uiMap, map% x, map% y) using the zone whose bounds hold the point."""
@@ -448,6 +465,22 @@ def main():
                     pts[m].append((coords[i], coords[i + 1]))
             for m, lst in pts.items():
                 sp_by_map[m] = [(x, y, 1.0, None) for x, y in dedupe(lst, 25.0)]
+        if not sp_by_map:
+            # Some WoW Forever additions (all of Mount Hyjal) only have map spots: x%, y% x 10 per
+            # uiMap. Turn them back into world yards with the uiMap's bounds (median error ~1.5 yd
+            # against mobs that have both).
+            src_spawn = "M"
+            pts = defaultdict(list)
+            for um, coords in (fdb.get("spz", {}).get("c" + sid) or {}).items():
+                b = bounds_by_map.get(um)
+                if not b:
+                    continue
+                minx, miny, maxx, maxy = b[7], b[8], b[10], b[11]
+                for i in range(0, len(coords) - 1, 2):
+                    px, py = coords[i] / 1000.0, coords[i + 1] / 1000.0
+                    pts[b[1]].append((maxx - py * (maxx - minx), maxy - px * (maxy - miny)))
+            for m, lst in pts.items():
+                sp_by_map[m] = [(x, y, 1.0, None) for x, y in dedupe(lst, 25.0)]
         if rank in (2, 4) or rank == 3:
             # rares and bosses: one up at a time however many spawn points they rotate through
             for m, lst in sp_by_map.items():
@@ -495,6 +528,8 @@ def main():
             hp, hp_src = vals[len(vals) // 2], "F"
         elif t and t["MinLevelHealth"]:
             hp, hp_src = round((t["MinLevelHealth"] + t["MaxLevelHealth"]) / 2), "C"
+        elif npc in eg_mult and lmin in lvl_base and lmax in lvl_base:
+            hp, hp_src = round((lvl_base[lmin] + lvl_base[lmax]) / 2 * eg_mult[npc]), "E"
 
         # ---- loot prior: average of the two emulators (each expanded with vanilla loot rules)
         vt = vtpl.get(npc)
