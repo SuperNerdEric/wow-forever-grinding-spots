@@ -794,7 +794,9 @@ def main():
             gold_src = "F" if n_g >= PRIOR_KILLS else "C"
         fk = max(fk, gold_n)
 
-        drops = {i: v for i, v in drops.items() if v[0] >= 0.0005}
+        # Keep every drop Wowhead recorded (tens of thousands of kills make rare items like Darkmoon
+        # cards real); elsewhere, rates under 0.05% are noise from small samples or emulator tables.
+        drops = {i: v for i, v in drops.items() if v[0] > 0 and (loot_src == "W" or v[0] >= 0.0005)}
         if not drops and not gold and not pools:
             continue
         used_items.update(drops)

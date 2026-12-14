@@ -14,7 +14,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = os.path.join(ROOT, "sources", "wowhead_drops.json")
 TABLES = ("drops", "skinning")  # Wowhead listview ids -> our keys
-QUEST_CLASS = 12                 # quest items are worth nothing to a grinder
+# Every item is kept, whatever its class: Wowhead files Darkmoon cards and junkboxes under class 12
+# ("Quest"), and real quest items are harmless since they have no sell or auction price.
 
 
 def loot_table(page, table_id):
@@ -44,7 +45,7 @@ def main(folder):
             kills, data = got
             rows = []
             for d in data:
-                if d.get("classs") == QUEST_CLASS or not d.get("count"):
+                if not d.get("count"):
                     continue
                 smin, smax = (d.get("stack") or [1, 1])[:2]
                 rows.append([d["id"], d["count"], smin, smax])
