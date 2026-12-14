@@ -29,6 +29,7 @@ import sqldump  # noqa: E402
 
 RAW = os.path.join(ROOT, "raw")
 OUT = os.path.join(ROOT, "docs", "data")
+WOWHEAD = os.path.join(ROOT, "sources", "wowhead_drops.json")  # optional, see sources/README.md
 
 MIN_LEVEL = 40          # keep mobs whose max level is >= this
 MAX_LEVEL = 63
@@ -157,7 +158,7 @@ def borrow_world_drops(mobs, all_pools, used_pools):
             peers[(m["l"][1], m["t"], g)].append(m)
             peers[(m["l"][1], None, g)].append(m)
     for m in mobs:
-        if m["em"] or m["i"]:
+        if m["em"] or m["i"] or m["ls"] == "W":  # Wowhead's thousands of kills already show world drops
             continue
         lvl, g = m["l"][1], rank_group(m["r"])
         group = None
@@ -555,6 +556,19 @@ def main():
             if ch:
                 fskin[npc][int(item)] = ch / 10000.0
 
+    # Wowhead's WoW Forever loot tables, used with permission (sources/README.md). Optional: without the
+    # file the build uses the open sources only. npc -> {"drops"/"skinning": (kills, {item: quantity})}
+    wh = {}
+    if os.path.exists(WOWHEAD):
+        print("reading Wowhead loot tables ...")
+        whf = json.load(open(WOWHEAD, encoding="utf-8"))
+        for sid_, tables in whf["npc"].items():
+            wh[int(sid_)] = {t: (v["kills"], {i: n * (lo + hi) / 2 for i, n, lo, hi in v["items"]})
+                             for t, v in tables.items() if v["kills"]}
+        wh_items = whf.get("item", {})
+    else:
+        wh_items = {}
+
     umap = fdb.get("umap", {})
     # uiMap world bounds: [uiMap, continent, area, ..., minX, minY, minZ, maxX, maxY, maxZ]
     bounds = [v for v in fdb.get("umaa", {}).values()]
@@ -729,16 +743,25 @@ def main():
             abs(per_emu[0].get(i, 0) - per_emu[1].get(i, 0)) > 0.15 for i in set(per_emu[0]) | set(per_emu[1]))
         for item, ch in fskin.get(npc, {}).items():
             skin[item] = ch
+        wsk = wh.get(npc, {}).get("skinning")
+        if wsk and wsk[0] >= PRIOR_KILLS:  # Wowhead skinning counts are per skinned corpse
+            skin = defaultdict(float, {i: q / wsk[0] for i, q in wsk[1].items()})
 
         # ---- blend with what WoW Forever players actually looted (EG Link):
         # rate = (looted + PRIOR_KILLS × emulator rate) ÷ (Forever kills + PRIOR_KILLS)
-        # Evidence: EG Link's own counts, or (when it has more kills) forever-db's rates, which switch
+        # Evidence: whichever has the most kills of Wowhead's WoW Forever loot table (when
+        # sources/wowhead_drops.json exists), EG Link's own counts, or forever-db's rates, which switch
         # to Drop Tables' WoW Forever counts once a mob has 20+ recorded kills.
         g = fdb.get("gold", {}).get(sid)
         n_dt = (g[3] or 0) if g else 0
         W = eg_win.get(npc, 0)
-        obs_qty, unknown = {}, set()
-        if W >= n_dt and W:
+        wdr = wh.get(npc, {}).get("drops")
+        obs_qty, unknown, loot_src = {}, set(), "F"
+        if wdr and wdr[0] > max(W, n_dt):  # Wowhead has the most WoW Forever kills
+            obs_qty = dict(wdr[1])
+            fk = wdr[0]
+            loot_src = "W"
+        elif W >= n_dt and W:
             dk, de, du = eg_kill.get(npc, [0, 0, 0])
             share = (dk - de - du) / (dk - du) if dk - du >= 10 else 1.0  # corpses that had loot
             obs_qty = {i: q * share for i, q in eg_qty[npc].items()}
@@ -760,7 +783,7 @@ def main():
                 rate = (obs_qty.get(item, 0) + PRIOR_KILLS * prior.get(item, 0)) / (fk + PRIOR_KILLS)
             else:
                 rate = prior.get(item, 0)
-            drops[item] = [rate, "F" if fk >= PRIOR_KILLS and item not in unknown else "C"]
+            drops[item] = [rate, loot_src if fk >= PRIOR_KILLS and item not in unknown else "C"]
 
         # ---- coin: emulator average blended with forever-db's Forever coin per kill (Drop Tables)
         gold, gold_src, gold_n = round(emu_gold), "C", 0
@@ -783,7 +806,7 @@ def main():
             "t": ctype or "", "f": fdb.get("nfac", {}).get(sid, ""),
             "z": zone or "", "i": inst[1] if inst else "",
             "hp": hp, "hs": hp_src, "g": gold, "gs": gold_src, "gn": gold_n, "fk": fk,
-            "em": len(emus), "dis": 1 if disagree else 0,
+            "em": len(emus), "dis": 1 if disagree else 0, "ls": loot_src,
             "d": [[i, round(v[0], 5), v[1]] for i, v in sorted(drops.items(), key=lambda kv: -kv[1][0])],
             "p": [[ref, round(rolls, 5)] for ref, rolls in pools.items() if rolls > 0],
             "s": [[i, round(c, 4)] for i, c in skin.items()],
@@ -846,10 +869,11 @@ def main():
     for i in sorted(used_items):
         f = fitem.get(str(i))
         c = citem.get(i)
-        name = (f[0] if f else None) or (c["name"] if c else None)
+        w = wh_items.get(str(i))
+        name = (f[0] if f else None) or (c["name"] if c else None) or (w[0] if w else None)
         if not name:
             continue
-        quality = f[1] if f and f[1] is not None else (c["Quality"] if c else 1)
+        quality = f[1] if f and f[1] is not None else (c["Quality"] if c else w[1] if w and w[1] is not None else 1)
         sell = c["SellPrice"] if c else None
         bop = 1 if c and c["bonding"] == 1 else 0
         klass = f[4] if f and len(f) > 4 and f[4] is not None else (c["class"] if c else None)

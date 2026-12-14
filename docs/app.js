@@ -26,6 +26,7 @@ const DEFAULTS = {
 const STORE = "fgs-settings-v4";
 const PAGE = 150;
 const FV = '<span class="fv" title="Recorded in WoW Forever">●</span>';
+const WV = `<span class="fv" title="From Wowhead's WoW Forever loot table, used with permission">●</span>`;
 
 let S = loadSettings();
 let DB = null, ITEMS = {}, POOLS = {}, BAGS = {}, PRICES = {}, SELL = {};
@@ -463,6 +464,7 @@ function lootNote(m) {
   const base = m.em === 2 ? "the average of two Classic emulator databases (cMaNGOS, VMaNGOS)"
     : m.em === 1 ? "a Classic emulator database" : "forever-db's WoW Forever data";
   const fk = m.fk || 0;
+  if (m.ls === "W") return `Rates: Wowhead's WoW Forever loot table (${num(fk)} kills, used with permission) (●), which outweighs ${base}.${m.dis ? " The two emulators disagree on this mob's loot." : ""}`;
   const blend = fk >= 20 ? `blended with ${fk} kills recorded in WoW Forever, which now outweigh the Classic data (●).`
     : fk ? `nudged toward ${fk} kill${fk === 1 ? "" : "s"} recorded in WoW Forever, still mostly Classic data.`
     : "with no WoW Forever kills recorded yet, so treat it as unverified.";
@@ -523,7 +525,7 @@ function render() {
     const lvl = m.l[0] === m.l[1] ? m.l[0] : `${m.l[0]}–${m.l[1]}`;
     const coords = m.c && m.c.x != null ? `<div class="sub">${m.c.x}, ${m.c.y}</div>` : "";
     html.push(`<tr class="row${openId === m.id ? " open" : ""}" data-id="${m.id}">
-      <td class="l name"><a href="https://www.wowhead.com/forever/npc=${m.id}" target="_blank" rel="noopener" data-wh-rename-link="false">${esc(m.n)}</a>${badges(m)}<div class="sub">${esc(m.t || "")}${m.fk ? ` · <span title="Kills recorded by WoW Forever players. With 20+ the loot numbers mostly follow WoW Forever; with fewer they're mostly Classic emulator data.">${m.fk} Forever kill${m.fk === 1 ? "" : "s"}</span>` : ""}${m.dis ? ' · <span class="warnt" title="The two Classic emulator databases (cMaNGOS and VMaNGOS) disagree on this mob\'s loot by 15+ points; the rates shown are their average.">loot uncertain</span>' : ""}</div></td>
+      <td class="l name"><a href="https://www.wowhead.com/forever/npc=${m.id}" target="_blank" rel="noopener" data-wh-rename-link="false">${esc(m.n)}</a>${badges(m)}<div class="sub">${esc(m.t || "")}${m.ls === "W" ? ` · <span title="Loot numbers from Wowhead's WoW Forever loot table, used with permission">${num(m.fk)} kills on Wowhead</span>` : m.fk ? ` · <span title="Kills recorded by WoW Forever players. With 20+ the loot numbers mostly follow WoW Forever; with fewer they're mostly Classic emulator data.">${m.fk} Forever kill${m.fk === 1 ? "" : "s"}</span>` : ""}${m.dis ? ' · <span class="warnt" title="The two Classic emulator databases (cMaNGOS and VMaNGOS) disagree on this mob\'s loot by 15+ points; the rates shown are their average.">loot uncertain</span>' : ""}</div></td>
       <td>${lvl}</td>
       <td class="l">${esc(m.z || "")}${coords}</td>
       <td>${num(r.hp)}${m.hs === "F" ? FV : ""}</td>
@@ -564,7 +566,7 @@ function detail(r) {
   const itemRows = contrib.slice(0, 14).map((c) => {
     const it = ITEMS[c.i] || ["Item " + c.i, 1];
     const chance = c.e >= 1 ? `${c.e.toFixed(2)} per kill` : `${(c.e * 100).toFixed(c.e < 0.01 ? 2 : 1)}%`;
-    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : c.src === "F" ? " " + FV : ""}${BAGS[c.i] ? ' <span class="sub" title="Valued by its expected contents">opened</span>' : ""}</td>
+    return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : c.src === "F" ? " " + FV : c.src === "W" ? " " + WV : ""}${BAGS[c.i] ? ' <span class="sub" title="Valued by its expected contents">opened</span>' : ""}</td>
       <td>${chance}</td><td>${money(c.v)}</td><td>${money(c.ev)}</td></tr>`;
   }).join("");
   const hrs = (sec) => (sec >= 5400 ? `${(sec / 3600).toFixed(sec >= 36000 ? 0 : 1)} h` : `${Math.round(sec / 60)} min`);
