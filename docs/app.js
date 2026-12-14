@@ -21,7 +21,7 @@ const DEFAULTS = {
   worldDrops: true, epics: true, skinning: false, guards: false, verified: false,
   q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", water: "", minCamp: 3,
   loc: ["world"], rank: ["0"],
-  sortKey: "gph", sortAsc: false, view: "mobs",
+  sortKey: "gph", sortAsc: false, view: "mobs", allDrops: false,
 };
 const STORE = "fgs-settings-v4";
 const PAGE = 150;
@@ -550,8 +550,21 @@ function render() {
     openId = openId === id ? null : id;
     render();
   }));
+  tb.querySelectorAll(".drops-toggle").forEach((b) => b.addEventListener("click", () => {
+    S.allDrops = !S.allDrops;
+    saveSettings();
+    render();
+  }));
   if (window.$WowheadPower) window.$WowheadPower.refreshLinks();
   renderStatus();
+}
+
+// Drop tables show the top items; the toggle shows every item and stays on (saved setting).
+const DROP_TOP = 20;
+function dropToggle(total) {
+  if (total <= DROP_TOP) return "";
+  return `<p class="sub">${S.allDrops ? `All ${total} items.` : `Top ${DROP_TOP} of ${total} items.`}
+    <button type="button" class="ghost drops-toggle">${S.allDrops ? `Show top ${DROP_TOP}` : `Show all ${total}`}</button></p>`;
 }
 
 function detail(r) {
@@ -563,7 +576,7 @@ function detail(r) {
   const rareEV = contrib.filter((c) => c.e < 0.03 && c.src !== "skin").reduce((a, c) => a + c.ev, 0) + r.world;
   const rareShare = r.ev > 0 ? rareEV / r.ev : 0;
   contrib.sort((a, b) => b.ev - a.ev);
-  const itemRows = contrib.slice(0, 14).map((c) => {
+  const itemRows = (S.allDrops ? contrib : contrib.slice(0, DROP_TOP)).map((c) => {
     const it = ITEMS[c.i] || ["Item " + c.i, 1];
     const chance = c.e >= 1 ? `${c.e.toFixed(2)} per kill` : `${(c.e * 100).toFixed(c.e < 0.01 ? 2 : 1)}%`;
     return `<tr><td class="l"><a class="q${it[1]}" href="https://www.wowhead.com/forever/item=${c.i}" target="_blank" rel="noopener">${esc(it[0])}</a>${c.src === "skin" ? ' <span class="sub">skinning</span>' : c.src === "F" ? " " + FV : c.src === "W" ? " " + WV : ""}${BAGS[c.i] ? ' <span class="sub" title="Valued by its expected contents">opened</span>' : ""}</td>
@@ -602,6 +615,7 @@ function detail(r) {
       <h4>Top drops by value</h4>
       <p class="sub">${lootNote(m)}</p>
       <table><thead><tr><th class="l">Item</th><th>Chance</th><th>Value</th><th>Per kill</th></tr></thead><tbody>${itemRows || '<tr><td class="l dim" colspan="4">No item drops recorded.</td></tr>'}</tbody></table>
+      ${dropToggle(contrib.length)}
       <p class="sub"><a href="https://bootybaybroker.com/forever/ah" target="_blank" rel="noopener">Check prices on Booty Bay Broker</a> · <a href="https://www.wowhead.com/forever/npc=${m.id}#drops" target="_blank" rel="noopener">Full loot table on Wowhead</a></p>
     </div>
   </div></td></tr>`;
@@ -638,7 +652,7 @@ function spotDetail(r) {
   const rareShare = r.ev > 0 ? rareEV / r.ev : 0;
   contrib.sort((a, b) => b.ev - a.ev);
   const allMobs = r.mobs.length;
-  const itemRows = contrib.slice(0, 20).map((c) => {
+  const itemRows = (S.allDrops ? contrib : contrib.slice(0, DROP_TOP)).map((c) => {
     const it = ITEMS[c.i] || ["Item " + c.i, 1];
     const chance = c.e >= 1 ? `${c.e.toFixed(2)} per kill` : `${(c.e * 100).toFixed(c.e < 0.01 ? 2 : 1)}%`;
     const from = allMobs > 1 ? `<div class="sub">${c.from.size === allMobs ? "all mobs here" : [...c.from].map((m) => esc(m.n)).join(", ")}${c.skin ? " · skinning" : ""}</div>` : c.skin ? ' <span class="sub">skinning</span>' : "";
@@ -682,7 +696,7 @@ function spotDetail(r) {
       <h4>Top drops by value</h4>
       <p class="sub">Chance per kill in this spot: each mob's drop rate × its share of the kills, added up over the mobs that drop it. Open a mob in Mobs view for its own rates.</p>
       <table><thead><tr><th class="l">Item</th><th>Chance</th><th>Value</th><th>Per kill</th><th>Per hour</th></tr></thead><tbody>${itemRows || '<tr><td class="l dim" colspan="5">No item drops recorded.</td></tr>'}</tbody></table>
-      ${contrib.length > 20 ? `<p class="sub">Showing the top 20 of ${contrib.length} items.</p>` : ""}
+      ${dropToggle(contrib.length)}
     </div>
   </div></td></tr>`;
 }
