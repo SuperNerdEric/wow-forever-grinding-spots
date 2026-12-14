@@ -6,7 +6,7 @@ A static GitHub Pages site that ranks WoW Forever mobs for a fresh level 60 by:
 - **value per 1,000 HP** (how well your damage turns into gold),
 - **gold per hour**, which takes camp density and a 5-minute respawn into account (formula below).
 
-It has filters for level, rank (normal/elite/rare/boss), open world/dungeon/raid, zone, creature type, faction and camp size, and settings for class DPS, downtime, respawn time and price source.
+It has filters for level, rank (normal/elite/rare/boss), open world/dungeon/raid, zone, creature type, faction, under water or on land, and camp size, and settings for class DPS, downtime, respawn time and price source.
 
 ## How gold per hour is worked out
 
@@ -44,6 +44,7 @@ cMaNGOS often fixes each spawn point of a mixed camp to one mob, while in WoW Fo
 | WoW Forever NPCs, ranks, spawn points, zones, dungeons, coin per kill, drop rates (Forever counts after 20 kills) | [forever-db](https://github.com/foreverfraddons/forever-db) | GPL-3.0 (Drop Tables data CC BY-SA 4.0) |
 | Loot mechanics, world-drop pools, bag contents, stack sizes, HP, respawn timers, vendor prices, BoP flags | [cMaNGOS classic-db](https://github.com/cmangos/classic-db) | GPL-3.0 |
 | WoW Forever combat-log max HP | [EG Link output](https://github.com/JIVESCORP/eg-link-output-wowf), Data from Efficient Games, CC BY 4.0 | CC BY 4.0 |
+| Water surface heights (which spawns are under water) | WoW Classic Era map tiles (ADT MH2O), via [wago.tools](https://wago.tools), cached in `raw/adt/` | Blizzard game files |
 | Auction prices, Forever vendor prices | Blizzard Battle.net API (`dynamic-forever-*`, `static-forever-*`) | Blizzard API terms |
 
 Wowhead isn't scraped: the site uses Wowhead's official tooltip script and links to Wowhead pages. Booty Bay Broker has no public web API, so prices come from the Blizzard auction feed it's built on, and the site links to Booty Bay Broker for price history.
@@ -64,6 +65,7 @@ tools/
   build_data.py         raw/ -> docs/data/mobs.json + items.json + spots.json
   fetch_prices.py       Blizzard API -> docs/data/prices-<region>.json + forever_items.json
   sqldump.py            MySQL dump reader used by build_data.py
+  liquid.py             water surface heights from Classic Era map tiles (under-water spawns)
 .github/workflows/
   prices.yml   hourly auction prices (needs Blizzard API secrets)
   data.yml     daily mob-data rebuild

@@ -24,8 +24,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: python tools/download_sources.py
+      - name: Restore cached map tiles
+        uses: actions/cache/restore@v4
+        with:
+          path: raw/adt
+          key: adt-none
+          restore-keys: adt-
       - name: Build mobs.json / items.json
         run: python tools/build_data.py
+      - name: Save map tiles if new ones were downloaded
+        if: always()
+        uses: actions/cache/save@v4
+        with:
+          path: raw/adt
+          key: adt-${{ hashFiles('raw/adt/*') }}
+        continue-on-error: true
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"

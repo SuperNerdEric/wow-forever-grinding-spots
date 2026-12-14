@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>WoW Forever Grinding Spots — gold per hour for a fresh 60</title>
 <meta name="description" content="Filterable table of WoW Forever mobs ranked by expected value per kill, per HP and per hour, using spawn density, respawn timers and live auction prices.">
-<link rel="stylesheet" href="style.css?v=6">
+<link rel="stylesheet" href="style.css?v=7">
 <script>const whTooltips = {colorLinks: true, iconizeLinks: true, renameLinks: false};</script>
 <script src="https://wow.zamimg.com/js/tooltips.js" defer></script>
 </head>
@@ -107,6 +107,13 @@
       <label>Creature type
         <select id="ctype"><option value="">All</option></select>
       </label>
+      <label>Water
+        <select id="water">
+          <option value="">Any</option>
+          <option value="wet">Under water</option>
+          <option value="dry">On land</option>
+        </select>
+      </label>
       <label>Min camp size
         <input id="minCamp" type="number" min="1" max="100" step="1">
       </label>
@@ -179,6 +186,7 @@ your pace            = 3600 × (1 − downtime) ÷ (HP ÷ DPS + loot time + walk
 kills per hour       = the k where k = your pace(k)    (always below N × 3600 ÷ respawn)
 gold per hour        = value per kill × kills per hour</pre>
     <p><b>Spots view</b> counts every mob type standing in one place together, because camps are usually mixed (and some spawn points pick a different mob each time). Each candidate spot is a circle of 30–150 yd around a 60 yd grid cell's spawns. Its size comes from the same formula: it's the smallest radius that gets 95% of that circle's best gold per hour, since once there's always a mob up nearby, a bigger area doesn't keep you any busier. Kill time, loot, resting and respawn are averaged over the mobs in proportion to how many of each are up. Mob types that aren't worth their kill time are walked past: types are added best value per second first, and the set with the most gold per hour is kept. Mobs that share spawn points are killed together or not at all, because a point you walk past keeps its mob. Spots are then listed best first, and a spot that overlaps a better one is left out. Only mobs that pass the rank, level and faction filters are counted; others standing there are listed as "filtered out". Rares and bosses aren't part of spots.</p>
+    <p><b>Under water</b> means at least half of a mob's spawn points are 2 yd or more below the water surface (for a spot: half of the mobs up there). Water heights come from the WoW Classic Era client's own map tiles. Water inside caves and buildings isn't covered, so a mob that lives there reads as on land. Bring a way to breathe: druid Aquatic Form, a warlock's Unending Breath or an Elixir of Water Breathing.</p>
     <p>The respawn is 5 minutes by default (settings above). Rares and bosses always use their own database timer, which is often several hours. Dungeon and raid mobs don't respawn, so they're capped at the mobs in one instance × instance resets per hour. That cap leaves out time spent resetting the instance and walking back.</p>
     <p><b>DPS presets</b> are rough sustained single-target numbers for a freshly dinged 60 in quest greens and a few dungeon blues, with no world buffs or consumables. They're estimates, not log data, so set your own DPS if you know it.</p>
     <h3>Data &amp; credits</h3>
@@ -187,11 +195,12 @@ gold per hour        = value per kill × kills per hour</pre>
       <li>Loot-table mechanics (groups, world-drop pools, stack sizes), HP, respawn timers, spawn points, vendor prices, bind-on-pickup: <a href="https://github.com/cmangos/classic-db">cMaNGOS classic-db</a> (GPL-3.0). Second loot and coin opinion: <a href="https://github.com/vmangos/core">VMaNGOS</a> (GPL-2.0-or-later).</li>
       <li>WoW Forever max HP from combat logs and WoW Forever loot counts: Data from <a href="https://efficient.games">Efficient Games</a>, licensed under <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (changed: medians across client builds).</li>
       <li>Auction prices and Forever vendor prices: Blizzard's official World of Warcraft API (WoW Forever auction snapshots, hourly). The same feed powers <a href="https://bootybaybroker.com/forever/ah">Booty Bay Broker</a>, where you can check any item's price history.</li>
+      <li>Water surface heights: WoW Classic Era map tiles, fetched from <a href="https://wago.tools">wago.tools</a>.</li>
       <li>Tooltips and links: <a href="https://www.wowhead.com/forever">Wowhead</a>.</li>
     </ul>
     <p class="fine">A green dot <span class="fv">●</span> marks a number recorded in WoW Forever: combat-log HP, or coin per kill from 10+ kills. Drop rates come from forever-db, which switches each rate to WoW Forever counts once it has 20+ kills and uses Classic rates until then. Everything else is Classic data, which Forever mostly left unchanged. Rares count as one mob up at a time, on their database respawn timer (at least 2 hours). World of Warcraft is a trademark of Blizzard Entertainment. This site isn't affiliated with Blizzard, Wowhead or Booty Bay Broker.</p>
   </section>
 </main>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

@@ -75,6 +75,7 @@ td.name a:hover { text-decoration: underline; }
 .b-elite { color: var(--gold); border-color: var(--gold-dim); }
 .b-rare { color: #c0c8d8; border-color: #6c7487; }
 .b-boss { color: #ff7b6b; border-color: #9c4a40; }
+.b-water { color: #6fd3e8; border-color: #3a7d8c; cursor: help; }
 .b-dungeon, .b-raid { color: #9ec3ff; border-color: #4a6290; }
 .sub { color: var(--muted); font-size: 12px; }
 .fv { color: var(--good); font-size: 9px; margin-left: 4px; vertical-align: 2px; cursor: help; }

@@ -9,6 +9,8 @@ Sources (see docs/about section of the site for credits):
                         drop rates and coin are the average of cMaNGOS and VMaNGOS.
   raw/eg/data/wowf/*/   EG Link output (CC BY 4.0): Forever combat-log max HP and real Forever loot
                         counts; every drop rate and coin value is blended toward them by kill count.
+  raw/adt/              WoW Classic Era map tiles (via wago.tools, cached): water surface heights,
+                        to tell which spawn points are under water (tools/liquid.py).
 
 Run:  python tools/build_data.py
 """
@@ -22,6 +24,7 @@ from collections import defaultdict
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import liquid  # noqa: E402
 import sqldump  # noqa: E402
 
 RAW = os.path.join(ROOT, "raw")
@@ -472,6 +475,8 @@ def main():
     ctpl = {r["Entry"]: r for r in cm["creature_template"]}
     citem = {r["entry"]: r for r in cm["item_template"]}
     cspawns = spawn_weights(cm)
+    spawn_z = {(r["map"], round(r["position_x"], 1), round(r["position_y"], 1)): r["position_z"]
+               for r in cm["creature"]}
     loot = Loot(cm["creature_loot_template"], cm["reference_loot_template"], cm["skinning_loot_template"],
                 cm["item_loot_template"])
 
@@ -612,8 +617,14 @@ def main():
         sp_by_map = defaultdict(list)  # map -> [(x, y, weight, respawn)]
         src_spawn = "C"
         group = shared.get(npc) if rank in (0, 1) else None
-        for m, x, y, w, rs in (shared_spawns(group, cspawns) if group else cspawns.get(npc, [])):
+        own = shared_spawns(group, cspawns) if group else cspawns.get(npc, [])
+        for m, x, y, w, rs in own:
             sp_by_map[m].append((x, y, w, rs))
+        # ---- under water: share of the mob's open-world spawns (weighted) at least 2 yd under water
+        wet = [(w, liquid.submerged(m, x, y, spawn_z[k]))
+               for m, x, y, w, _ in own
+               if m in liquid.WDT and (k := (m, round(x, 1), round(y, 1))) in spawn_z]
+        uw = sum(w for w, s in wet if s) / sum(w for w, _ in wet) if wet and sum(w for w, _ in wet) else None
         if not sp_by_map:
             src_spawn = "F"
             pts = defaultdict(list)
@@ -778,6 +789,8 @@ def main():
             "s": [[i, round(c, 4)] for i, c in skin.items()],
             "sp": round(spawns_total, 1), "rs": respawn, "ss": src_spawn,
         }
+        if uw:
+            rec["uw"] = round(uw, 2)  # share of spawns under water
         if group:
             rec["sh"] = [g for g in group if g != npc]  # shares its spawn points with these mobs
         if best:
@@ -852,6 +865,8 @@ def main():
     with open(os.path.join(OUT, "items.json"), "w", encoding="utf-8") as f:
         json.dump(items, f, separators=(",", ":"))
     print(json.dumps(meta))
+    if liquid.failed:
+        print(f"warning: {len(liquid.failed)} map tiles could not be downloaded; mobs there read as dry")
 
     print("building mixed spots ...")
     spots = build_spots(spot_pts, to_map, umap, mob_umap)

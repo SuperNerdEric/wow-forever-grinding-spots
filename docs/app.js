@@ -19,7 +19,7 @@ const DEFAULTS = {
   preset: "hunter", dps: 200, downtime: 12, eliteMult: 2, respawn: 300, useDbRespawn: false,
   runSpeed: 7, lootTime: 4, runsPerHour: 5, minListed: 10, priceMode: "best", region: "us", house: "", ahStat: "1", ahCut: 5,
   worldDrops: true, epics: true, skinning: false, guards: false, verified: false,
-  q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", minCamp: 3,
+  q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", water: "", minCamp: 3,
   loc: ["world"], rank: ["0"],
   sortKey: "gph", sortAsc: false, view: "mobs",
 };
@@ -42,7 +42,9 @@ function saveSettings() { localStorage.setItem(STORE, JSON.stringify(S)); }
 
 const NUM = ["dps", "downtime", "eliteMult", "respawn", "runSpeed", "lootTime", "runsPerHour", "minListed", "ahCut", "lmin", "lmax", "minCamp"];
 const BOOL = ["useDbRespawn", "worldDrops", "epics", "skinning", "guards", "verified"];
-const STR = ["preset", "priceMode", "region", "house", "ahStat", "q", "faction", "zone", "ctype"];
+const STR = ["preset", "priceMode", "region", "house", "ahStat", "q", "faction", "zone", "ctype", "water"];
+const WET = 0.5; // a mob or spot counts as under water when this share of its spawns is
+const waterOk = (share) => !S.water || (S.water === "wet") === (share >= WET);
 
 function bindControls() {
   const sel = $("preset");
@@ -249,6 +251,7 @@ function compute() {
     if (S.verified && (m.fk || 0) < 20) continue;
     if (S.zone && m.z !== S.zone) continue;
     if (S.ctype && m.t !== S.ctype) continue;
+    if (!waterOk(m.uw || 0)) continue;
     const unique0 = m.r === 2 || m.r === 3 || m.r === 4;
     const campN = unique0 ? 1 : m.c ? m.c.n : (m.sp || 0);
     if (!unique0 && campN < S.minCamp) continue;
@@ -394,6 +397,7 @@ function computeSpots() {
     if (first) { first.alts.push(c); continue; }
     if (S.zone && c.sp.zone !== S.zone && !mobs.some(([m]) => m.z === S.zone)) continue;
     if (S.ctype && !mobs.some(([m]) => m.t === S.ctype)) continue;
+    if (!waterOk(mobs.reduce((a, [m, n]) => a + n * (m.uw || 0), 0) / c.N)) continue;
     if (S.verified && mobs.reduce((a, [m, n]) => a + ((m.fk || 0) >= 20 ? n : 0), 0) < c.N / 2) continue;
     if (q && !(c.sp.zone || "").toLowerCase().includes(q) && !mobs.some(([m]) => m.n.toLowerCase().includes(q))) continue;
     const row = {
@@ -451,6 +455,7 @@ function badges(m) {
   if (m.r === 4) b += '<span class="badge b-rare">RARE</span>';
   if (m.r === 3) b += '<span class="badge b-boss">BOSS</span>';
   if (m.i) b += `<span class="badge b-${m.i}">${m.i.toUpperCase()}</span>`;
+  if ((m.uw || 0) >= WET) b += `<span class="badge b-water" title="${Math.round(m.uw * 100)}% of its spawn points are under water">UNDERWATER</span>`;
   return b;
 }
 
