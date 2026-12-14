@@ -105,3 +105,10 @@ tr.detail td { background: #17171b; padding: 14px 18px; white-space: normal; tex
   .det { grid-template-columns: 1fr; }
   .status { text-align: left; }
 }
+
+.viewbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; cursor: pointer; padding: 4px 14px; min-height: 0; }
+.seg button + button { border-left: 1px solid var(--line); }
+.seg button[aria-pressed=true] { background: #2a2516; color: var(--gold); }
+.seg button:hover { color: var(--gold); }

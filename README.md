@@ -21,6 +21,16 @@ kills / hour   = min(your pace, respawn cap)
 gold / hour    = value per kill × kills / hour
 ```
 
+## Spots view
+
+Camps are usually mixed, so the **Spots** view ranks places instead of mob types. The build writes `spots.json`: one candidate per 60 yd grid cell with spawns, holding each open-world normal or elite mob's spawns (weighted as above) within 30, 45, 60, 80, 100, 125 and 150 yd of the cell's spawn centroid, plus each disc's buffered hull area. The page then:
+
+1. counts only mobs that pass the rank, level and faction filters, and averages kill time, resting, respawn and value per kill over them, weighted by how many of each are up. Mob types are added best value per second first and the set with the most gold per hour is kept, so cheap mobs get walked past;
+2. runs the same gold-per-hour formula for every radius and keeps the smallest radius that gets 95% of the best (past that, more mobs don't keep you busier), so no fixed distance decides which mobs share a spot;
+3. lists spots best first, leaving out any whose centre is closer than 0.75 × (r₁ + r₂) to a better one.
+
+A single distance link across all mob types doesn't work: at 80 yd it chains whole zones into one 3 km "spot".
+
 ## Data
 
 | What | Source | Licence |
@@ -40,11 +50,12 @@ Because the merged mob data is derived from GPL-3.0 sources, `docs/data/` is GPL
 docs/               the site (GitHub Pages serves this folder)
   index.html, app.js, style.css
   data/mobs.json    built mob data
+  data/spots.json   candidate mixed spots (Spots view)
   data/items.json   item names, quality, Classic sell price, BoP
   data/prices-*.json, data/forever_items.json   written by the price Action
 tools/
   download_sources.py   fetch forever-db, cMaNGOS dump, EG Link creature files into raw/
-  build_data.py         raw/ -> docs/data/mobs.json + items.json
+  build_data.py         raw/ -> docs/data/mobs.json + items.json + spots.json
   fetch_prices.py       Blizzard API -> docs/data/prices-<region>.json + forever_items.json
   sqldump.py            MySQL dump reader used by build_data.py
 .github/workflows/

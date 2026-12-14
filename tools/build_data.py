@@ -32,7 +32,10 @@ MAX_LEVEL = 63
 POOL_MIN_ITEMS = 12     # reference tables at least this big become shared "pools"
 CLUSTER_LINK = 80.0     # yards: spawns closer than this belong to the same camp (one pull-to-pull walk)
 CAMP_BUFFER = 20.0      # yards added around a camp's hull (pull radius)
-PRIOR_KILLS = 20         # emulator rates count like this many kills when blending with Forever counts
+SPOT_RADII = [30, 45, 60, 80, 100, 125, 150]  # yards: candidate radii for mixed spots
+SPOT_CELL = 60.0        # yards: one candidate spot centre per grid cell with spawns
+SPOT_MIN_MOBS = 5       # skip candidates with fewer mobs up within the largest radius
+PRIOR_KILLS = 20        # emulator rates count like this many kills when blending with Forever counts
 
 # Classic instance map ids -> (name, kind)
 INSTANCES = {
@@ -248,6 +251,62 @@ def camp_stats(spawns):
     rs = [(resp_at[p], w_at[p]) for p in best if resp_at[p]]
     resp = sum(a * b for a, b in rs) / sum(b for _, b in rs) if rs else None
     return {"n": n, "area": round(area), "cx": cx, "cy": cy, "resp": resp, "clusters": len(cl), "points": len(best)}
+
+
+def build_spots(spot_pts, to_map, umap):
+    """Candidate mixed spots: discs of several radii around each SPOT_CELL grid cell's spawn centroid.
+
+    The page picks each candidate's radius with the gold/hour model (the smallest radius that gets
+    95% of the best) and drops candidates overlapping a better one, so no fixed distance decides
+    which mobs share a spot. Per candidate: centre (world yd and map %), zone, buffered hull area
+    per radius and, flattened, [npc, first radius index that holds it, mobs up from that ring]."""
+    zones, zone_ix, out = [], {}, []
+    rmax = SPOT_RADII[-1]
+    for m, pts in spot_pts.items():
+        grid = defaultdict(list)
+        for p in pts:
+            grid[(int(p[0] // rmax), int(p[1] // rmax))].append(p)
+        cells = defaultdict(list)
+        for p in pts:
+            cells[(int(p[0] // SPOT_CELL), int(p[1] // SPOT_CELL))].append(p)
+        for cell in cells.values():
+            wsum = sum(p[3] for p in cell)
+            cx = sum(p[0] * p[3] for p in cell) / wsum
+            cy = sum(p[1] * p[3] for p in cell) / wsum
+            gx, gy = int(cx // rmax), int(cy // rmax)
+            near = []
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for p in grid.get((gx + dx, gy + dy), []):
+                        d = math.dist((cx, cy), p[:2])
+                        if d <= rmax:
+                            near.append((d, p))
+            if sum(p[3] for _, p in near) < SPOT_MIN_MOBS:
+                continue
+            near.sort(key=lambda t: t[0])
+            areas, ring = [], defaultdict(float)
+            for ri, r in enumerate(SPOT_RADII):
+                inside = [p for d, p in near if d <= r]
+                h = convex_hull([p[:2] for p in inside])
+                a, per = hull_area_perimeter(h)
+                areas.append(round(a + per * CAMP_BUFFER + math.pi * CAMP_BUFFER ** 2) if inside else 0)
+                lo = SPOT_RADII[ri - 1] if ri else -1
+                for d, p in near:
+                    if lo < d <= r:
+                        ring[(p[2], ri)] += p[3]
+            loc = to_map(m, cx, cy)
+            zone = (umap.get(str(loc[0])) or [""])[0] if loc else ""
+            if zone not in zone_ix:
+                zone_ix[zone] = len(zones)
+                zones.append(zone)
+            comp = []
+            for (npc, ri), n in sorted(ring.items()):
+                if n >= 0.005:
+                    comp += [npc, ri, round(n, 2) if n < 1 else round(n, 1)]
+            # [map, x, y, zone index, map% x, map% y, areas per radius, composition]
+            out.append([m, round(cx), round(cy), zone_ix[zone], loc[1] if loc else None, loc[2] if loc else None,
+                        areas, comp])
+    return {"zones": zones, "spots": out}
 
 
 def dedupe(points, radius):
@@ -467,6 +526,7 @@ def main():
     ind = fdb.get("ind", {})
 
     all_pools = {}
+    spot_pts = defaultdict(list)  # map -> [(x, y, npc, weight)] for mixed spots
     mobs = []
     used_items = set()
     used_pools = set()
@@ -674,6 +734,11 @@ def main():
             if loc:  # camp centre in map % (like in-game / Wowhead coordinates)
                 rec["c"]["x"], rec["c"]["y"] = loc[1], loc[2]
         mobs.append(rec)
+        if not inst and rank in (0, 1):  # open-world normal and elite mobs go into mixed spots
+            for m, lst in sp_by_map.items():
+                if m not in INSTANCES:
+                    for x, y, w, _ in lst:
+                        spot_pts[m].append((x, y, npc, w))
 
     borrow_world_drops(mobs, all_pools, used_pools)
 
@@ -709,6 +774,12 @@ def main():
     with open(os.path.join(OUT, "items.json"), "w", encoding="utf-8") as f:
         json.dump(items, f, separators=(",", ":"))
     print(json.dumps(meta))
+
+    print("building mixed spots ...")
+    spots = build_spots(spot_pts, to_map, umap)
+    with open(os.path.join(OUT, "spots.json"), "w", encoding="utf-8") as f:
+        json.dump({"built": meta["built"], "radii": SPOT_RADII, **spots}, f, separators=(",", ":"))
+    print(f"{len(spots['spots'])} candidate spots")
 
 
 if __name__ == "__main__":

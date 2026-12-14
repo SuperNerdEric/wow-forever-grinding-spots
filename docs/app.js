@@ -21,7 +21,7 @@ const DEFAULTS = {
   worldDrops: true, epics: true, skinning: false, guards: false, verified: false,
   q: "", lmin: 50, lmax: 63, faction: "", zone: "", ctype: "", minCamp: 3,
   loc: ["world"], rank: ["0"],
-  sortKey: "gph", sortAsc: false,
+  sortKey: "gph", sortAsc: false, view: "mobs",
 };
 const STORE = "fgs-settings-v4";
 const PAGE = 150;
@@ -84,6 +84,18 @@ function bindControls() {
   });
   $("reset").addEventListener("click", () => { localStorage.removeItem(STORE); location.reload(); });
   $("more").addEventListener("click", () => { shown += PAGE; render(); });
+  document.querySelectorAll("#view button").forEach((b) => b.addEventListener("click", () => setView(b.dataset.view)));
+}
+
+async function setView(v) {
+  if (v === S.view) return;
+  S.view = v;
+  openId = null;
+  if (v === "spots" && !SPOTS) {
+    $("count").textContent = "Loading spots…";
+    try { await loadSpots(); } catch (e) { S.view = "mobs"; $("count").innerHTML = `<span class="warn">Couldn't load spots: ${esc(e.message)}</span>`; return; }
+  }
+  changed();
 }
 
 let timer = null;
@@ -138,6 +150,7 @@ async function init() {
   const types = [...new Set(DB.mobs.map((m) => m.t).filter(Boolean))].sort();
   for (const t of types) $("ctype").add(new Option(t, t));
   $("zone").value = S.zone; $("ctype").value = S.ctype;
+  if (S.view === "spots") { try { await loadSpots(); } catch { S.view = "mobs"; } }
   compute(); sortRows(); render();
 }
 
@@ -163,21 +176,67 @@ function itemValue(id) {
   return S.priceMode === "ah" ? ah : Math.max(vendor, ah);
 }
 
-function compute() {
+// Kill rate in an open-world camp of N mobs over `area` yd². Every kill leaves its spot empty for
+// `resp` seconds, so at k kills/h about up(k) = N − k·resp/3600 mobs are standing, and the walk to
+// the next one is the average gap between them, √(A / up). Solve k = pace(k) by bisection.
+function worldRate(N, area, busy, down, resp) {
+  const v = Math.max(S.runSpeed, 0.1);
+  const cap = (N * 3600) / Math.max(resp, 1);
+  const up = (k) => Math.max(N - (k * resp) / 3600, 1e-6);
+  const pace = (k) => (3600 * (1 - down)) / (busy + Math.sqrt(area / up(k)) / v);
+  let lo = 0, hi = cap;
+  for (let i = 0; i < 50; i++) { const mid = (lo + hi) / 2; if (pace(mid) > mid) lo = mid; else hi = mid; }
+  const upAvg = up(lo);
+  return { kph: lo, cap, upAvg, walk: Math.sqrt(area / upAvg) / v, free: (3600 * (1 - down)) / (busy + Math.sqrt(area / N) / v) };
+}
+
+function valuer() {
   const valueCache = new Map();
   const val = (id) => { let v = valueCache.get(id); if (v === undefined) { v = itemValue(id); valueCache.set(id, v); } return v; };
   const poolEV = {};
   for (const [ref, list] of Object.entries(POOLS)) poolEV[ref] = list.reduce((a, [i, e]) => a + e * val(i), 0);
+  return { val, poolEV };
+}
 
+// Value per kill and the per-kill time costs of one mob, wherever it's farmed.
+function mobStats(m, { val, poolEV }) {
+  let items = 0;
+  for (const [i, e] of m.d) items += e * val(i);
+  let world = 0;
+  if (S.worldDrops) for (const [ref, rolls] of m.p) world += rolls * (poolEV[ref] || 0);
+  let skin = 0;
+  if (S.skinning) for (const [i, e] of m.s) skin += e * val(i);
+  const ev = m.g + items + world + skin;
+  const hp = m.hp || 0;
+  const ttk = hp && S.dps > 0 ? hp / S.dps : null;
+  const elite = m.r === 1 || m.r === 2 || m.r === 3;
+  const down = Math.min(0.95, (S.downtime / 100) * (elite ? S.eliteMult : 1));
+  // Rares and bosses: one up at a time, on the database respawn timer (often hours).
+  const unique = m.r === 2 || m.r === 3 || m.r === 4;
+  const resp = unique ? m.rs || 7200 : S.useDbRespawn && m.rs ? m.rs : S.respawn;
+  const busy = ttk != null ? ttk + S.lootTime : null;
+  return { ev, items, world, skin, hp, ttk, down, unique, resp, busy };
+}
+
+// Mobs you'd kill: passes the rank, level, faction and guard filters. (Zone, type, search,
+// verified and camp size pick which rows to show instead.)
+function killable(m) {
+  if (!S.rank.includes(String(m.r))) return false;
+  if (m.l[1] < S.lmin || m.l[0] > S.lmax) return false;
+  if (S.faction && m.f && m.f.includes(S.faction)) return false; // friendly to the player's faction
+  if (!S.guards && m.f) return false; // guards and town NPCs of either faction
+  return true;
+}
+
+function compute() {
+  if (S.view === "spots") return computeSpots();
+  const V = valuer();
   const q = S.q.trim().toLowerCase();
   rows = [];
   for (const m of DB.mobs) {
     const loc = m.i || "world";
     if (!S.loc.includes(loc)) continue;
-    if (!S.rank.includes(String(m.r))) continue;
-    if (m.l[1] < S.lmin || m.l[0] > S.lmax) continue;
-    if (S.faction && m.f && m.f.includes(S.faction)) continue; // friendly to the player's faction
-    if (!S.guards && m.f) continue; // guards and town NPCs of either faction
+    if (!killable(m)) continue;
     if (S.verified && (m.fk || 0) < 20) continue;
     if (S.zone && m.z !== S.zone) continue;
     if (S.ctype && m.t !== S.ctype) continue;
@@ -186,63 +245,158 @@ function compute() {
     if (!unique0 && campN < S.minCamp) continue;
     if (q && !m.n.toLowerCase().includes(q) && !(m.z || "").toLowerCase().includes(q)) continue;
 
-    let items = 0;
-    for (const [i, e] of m.d) items += e * val(i);
-    let world = 0;
-    if (S.worldDrops) for (const [ref, rolls] of m.p) world += rolls * (poolEV[ref] || 0);
-    let skin = 0;
-    if (S.skinning) for (const [i, e] of m.s) skin += e * val(i);
-    const ev = m.g + items + world + skin;
-
-    const hp = m.hp || 0;
-    const ttk = hp && S.dps > 0 ? hp / S.dps : null;
+    const st = mobStats(m, V);
+    const { ev, hp, busy, down, resp } = st;
     const area = m.c ? m.c.a : 3600;
-    const elite = m.r === 1 || m.r === 2 || m.r === 3;
-    const down = Math.min(0.95, (S.downtime / 100) * (elite ? S.eliteMult : 1));
-    // Rares and bosses: one up at a time, on the database respawn timer (often hours).
-    const unique = m.r === 2 || m.r === 3 || m.r === 4;
-    const resp = unique ? m.rs || 7200 : S.useDbRespawn && m.rs ? m.rs : S.respawn;
-    const v = Math.max(S.runSpeed, 0.1);
-    const busy = ttk != null ? ttk + S.lootTime : null;
-
-    let kph = null, upAvg = campN, walk = null, cap = Infinity;
+    let kph = null, upAvg = campN, walk = null, cap = Infinity, free = null;
     if (busy != null && campN > 0) {
       if (loc === "world") {
-        // Every kill leaves its spot empty for `resp` seconds, so at k kills/h about
-        // up(k) = N − k·resp/3600 mobs are standing in the camp, and the walk to the next one
-        // is the average gap between them, √(A / up). Solve k = pace(k) by bisection.
-        cap = (campN * 3600) / Math.max(resp, 1);
-        const up = (k) => Math.max(campN - (k * resp) / 3600, 1e-6);
-        const pace = (k) => (3600 * (1 - down)) / (busy + Math.sqrt(area / up(k)) / v);
-        let lo = 0, hi = cap;
-        for (let i = 0; i < 60; i++) { const mid = (lo + hi) / 2; if (pace(mid) > mid) lo = mid; else hi = mid; }
-        kph = lo;
-        upAvg = up(kph);
-        walk = Math.sqrt(area / upAvg) / v;
+        ({ kph, upAvg, walk, cap, free } = worldRate(campN, area, busy, down, resp));
       } else {
         // Instances don't respawn: at most the mobs in one copy × resets per hour.
-        walk = Math.sqrt(area / campN) / v;
+        walk = Math.sqrt(area / campN) / Math.max(S.runSpeed, 0.1);
         const pace = (3600 * (1 - down)) / (busy + walk);
         cap = (m.ni || campN) * S.runsPerHour;
         kph = Math.min(pace, cap);
+        free = pace;
       }
     }
-    const free = busy != null && walk != null ? (3600 * (1 - down)) / (busy + Math.sqrt(area / campN) / v) : null;
     rows.push({
-      m, ev, items, world, skin, hp, ttk, walk, down, cap, kph, resp, campN, upAvg, free, unique,
+      ...st, m, walk, cap, kph, campN, upAvg, free,
       evhp: hp ? (ev / hp) * 1000 : null,
       dens: m.c ? (campN / area) * 10000 : null,
       gph: kph != null ? ev * kph : null,
       // "Respawn" when the camp is more than half empty at your pace (or capped by instance resets)
       limit: kph == null ? "" : loc === "world" ? (upAvg < campN / 2 ? "resp" : "dps") : (kph >= cap - 1e-9 ? "resp" : "dps"),
-      val,
+      val: V.val,
     });
+  }
+}
+
+// ------------------------------------------------------------------ mixed spots
+// spots.json holds candidate spots: a centre with discs of several radii and the mobs in each.
+// For each candidate the radius is the smallest one that gets 95% of its best gold per hour
+// (past that, more mobs don't keep you any busier), then candidates overlapping a better one go.
+let SPOTS = null, MOB_BY_ID = null;
+async function loadSpots() {
+  if (SPOTS) return;
+  const d = await getJSON("data/spots.json");
+  MOB_BY_ID = new Map(DB.mobs.map((m) => [m.id, m]));
+  SPOTS = {
+    radii: d.radii,
+    list: d.spots.map(([map, x, y, z, px, py, areas, c], id) => {
+      const rings = d.radii.map(() => []);
+      for (let i = 0; i < c.length; i += 3) if (MOB_BY_ID.has(c[i])) rings[c[i + 1]].push([MOB_BY_ID.get(c[i]), c[i + 2]]);
+      return { id, map, x, y, zone: d.zones[z], px, py, areas, rings };
+    }),
+  };
+}
+
+const SPOT_KEEP = 0.95;    // smallest radius reaching this share of the candidate's best gold/h
+const SPOT_OVERLAP = 0.75; // a spot hides worse ones whose centre is closer than this × (r1 + r2)
+
+function computeSpots() {
+  rows = [];
+  if (!SPOTS || !S.loc.includes("world")) return;
+  const V = valuer();
+  const stats = new Map();
+  const statOf = (m) => {
+    let s = stats.get(m.id);
+    if (s === undefined) { s = killable(m) && m.hp ? mobStats(m, V) : null; stats.set(m.id, s); }
+    return s;
+  };
+  const cands = [];
+  for (const sp of SPOTS.list) {
+    let other = 0, best = null;
+    const comp = new Map(), skipped = new Map(), curve = [];
+    for (let ri = 0; ri < SPOTS.radii.length; ri++) {
+      for (const [m, n] of sp.rings[ri]) {
+        const st = statOf(m);
+        if (!st) {
+          // Filtered out (rank, level, no HP) but still standing there; friendly NPCs don't matter.
+          if (!(S.faction && m.f && m.f.includes(S.faction)) && (S.guards || !m.f)) { other += n; skipped.set(m, (skipped.get(m) || 0) + n); }
+          continue;
+        }
+        comp.set(m, (comp.get(m) || 0) + n);
+      }
+      if (!comp.size) { curve.push(null); continue; }
+      // You can walk past mobs that aren't worth their kill time: add mob types best value per
+      // second first, and keep the set that makes the most gold per hour.
+      const order = [...comp.keys()].sort((a, b) => {
+        const x = statOf(a), y = statOf(b);
+        return (y.ev * (1 - y.down)) / y.busy - (x.ev * (1 - x.down)) / x.busy;
+      });
+      let N = 0, sEv = 0, sBusy = 0, sDown = 0, sResp = 0, c = null;
+      for (let i = 0; i < order.length; i++) {
+        const st = statOf(order[i]), n = comp.get(order[i]);
+        N += n; sEv += n * st.ev; sBusy += n * st.busy; sDown += n * st.down; sResp += n * st.resp;
+        const ev = sEv / N, busy = sBusy / N, down = sDown / N, resp = sResp / N;
+        const r = worldRate(N, sp.areas[ri], busy, down, resp);
+        if (!c || ev * r.kph > c.gph) c = { ri, N, ev, busy, down, resp, k: i + 1, ...r, gph: ev * r.kph };
+      }
+      const kill = new Map(order.slice(0, c.k).map((m) => [m, comp.get(m)]));
+      const passed = new Map(order.slice(c.k).map((m) => [m, comp.get(m)]));
+      Object.assign(c, { other, area: sp.areas[ri], comp: kill, passed, skipped: new Map(skipped) });
+      curve.push(c);
+      if (!best || c.gph > best.gph) best = c;
+    }
+    if (!best || best.gph <= 0) continue;
+    const pick = curve.find((c) => c && c.gph >= SPOT_KEEP * best.gph);
+    cands.push({ sp, ...pick, r: SPOTS.radii[pick.ri] });
+  }
+  // Best first; drop candidates overlapping one already kept.
+  cands.sort((a, b) => b.gph - a.gph);
+  const kept = [], grid = new Map(), G = 2 * SPOTS.radii[SPOTS.radii.length - 1];
+  const key = (map, gx, gy) => `${map}:${gx}:${gy}`;
+  for (const c of cands) {
+    const gx = Math.floor(c.sp.x / G), gy = Math.floor(c.sp.y / G);
+    let clash = false;
+    for (let dx = -1; dx <= 1 && !clash; dx++) {
+      for (let dy = -1; dy <= 1 && !clash; dy++) {
+        for (const k of grid.get(key(c.sp.map, gx + dx, gy + dy)) || []) {
+          if (Math.hypot(k.sp.x - c.sp.x, k.sp.y - c.sp.y) < SPOT_OVERLAP * (k.r + c.r)) { clash = true; break; }
+        }
+      }
+    }
+    if (clash) continue;
+    const gk = key(c.sp.map, gx, gy);
+    if (!grid.has(gk)) grid.set(gk, []);
+    grid.get(gk).push(c);
+    kept.push(c);
+  }
+  const q = S.q.trim().toLowerCase();
+  const bySet = new Map(); // spots killing the same mob types share one row (the best); the rest are listed in it
+  for (const c of kept) {
+    const mobs = [...c.comp.entries()].sort((a, b) => b[1] - a[1]);
+    if (c.N < S.minCamp) continue;
+    const setKey = mobs.map(([m]) => m.id).sort((a, b) => a - b).join(",");
+    const first = bySet.get(setKey);
+    if (first) { first.alts.push(c); continue; }
+    if (S.zone && c.sp.zone !== S.zone && !mobs.some(([m]) => m.z === S.zone)) continue;
+    if (S.ctype && !mobs.some(([m]) => m.t === S.ctype)) continue;
+    if (S.verified && mobs.reduce((a, [m, n]) => a + ((m.fk || 0) >= 20 ? n : 0), 0) < c.N / 2) continue;
+    if (q && !(c.sp.zone || "").toLowerCase().includes(q) && !mobs.some(([m]) => m.n.toLowerCase().includes(q))) continue;
+    const row = {
+      ...c, spot: true, mobs, statOf, val: V.val, alts: [],
+      lmin: Math.min(...mobs.map(([m]) => m.l[0])), lmax: Math.max(...mobs.map(([m]) => m.l[1])),
+      name: mobs[0][0].n, zone: c.sp.zone || mobs[0][0].z || "",
+      dens: (c.N / c.area) * 10000,
+      ttk: c.busy - S.lootTime,
+      hp: mobs.reduce((a, [m, n]) => a + n * m.hp, 0) / c.N,
+      evhp: (c.ev / (mobs.reduce((a, [m, n]) => a + n * m.hp, 0) / c.N)) * 1000,
+      limit: c.upAvg < c.N / 2 ? "resp" : "dps",
+    };
+    bySet.set(setKey, row);
+    rows.push(row);
   }
 }
 
 function sortRows() {
   const k = S.sortKey, dir = S.sortAsc ? 1 : -1;
-  const key = {
+  const key = S.view === "spots" ? {
+    name: (r) => r.name, zone: (r) => r.zone, lvl: (r) => r.lmax, hp: (r) => r.hp, ev: (r) => r.ev,
+    evhp: (r) => r.evhp, camp: (r) => r.N, dens: (r) => r.dens, ttk: (r) => r.ttk, kph: (r) => r.kph, gph: (r) => r.gph,
+  }[k] || ((r) => r.gph) : {
     name: (r) => r.m.n, zone: (r) => r.m.z || "", lvl: (r) => r.m.l[1], hp: (r) => r.hp, ev: (r) => r.ev,
     evhp: (r) => r.evhp, camp: (r) => r.campN, dens: (r) => r.dens, ttk: (r) => r.ttk, kph: (r) => r.kph, gph: (r) => r.gph,
   }[k] || ((r) => r.gph);
@@ -295,7 +449,7 @@ function limitTag(r) {
   if (!r.limit) return "";
   const [cls, text, tip] = r.limit === "dps"
     ? ["dps", "DPS-limited", "There's nearly always a mob up nearby. Killing faster (more DPS, less resting) means more gold per hour."]
-    : r.m.i
+    : r.m && r.m.i
       ? ["resp", "Reset-limited", "You'd clear the instance faster than you can reset it (instance resets per hour cap)."]
       : ["resp", "Spawn-limited", "At your pace the camp is more than half empty, so you walk or wait for respawns. More DPS barely helps; a group or a second camp does."];
   return `<span class="lim lim-${cls}" title="${tip}">${text}</span>`;
@@ -308,8 +462,38 @@ function render() {
     th.classList.toggle("asc", th.dataset.k === S.sortKey && S.sortAsc);
     th.setAttribute("aria-sort", th.dataset.k === S.sortKey ? (S.sortAsc ? "ascending" : "descending") : "none");
   });
+  const spots = S.view === "spots";
+  document.querySelectorAll("#view button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === S.view)));
+  const h = (k) => document.querySelector(`#tbl thead th[data-k=${k}]`);
+  h("name").textContent = spots ? "Spot" : "Mob";
+  h("hp").title = spots ? "Average HP of a kill in this spot" : "";
+  h("ev").title = spots ? "Average value of a kill in this spot: coin + item drops (+ skinning if on)" : "Expected value of one kill: coin + item drops (+ skinning if on)";
+  h("camp").title = spots ? "Mobs up at once in the spot: every mob type you'd kill, within the radius shown" : "Mobs up at once in the biggest camp (spawn points within 80 yd), after spawn pools and shared spawn points / all known";
   const html = [];
-  for (const r of rows.slice(0, shown)) {
+  if (spots) {
+    for (const r of rows.slice(0, shown)) {
+      const id = "s" + r.sp.id;
+      const lvl = r.lmin === r.lmax ? r.lmin : `${r.lmin}–${r.lmax}`;
+      const names = r.mobs.slice(0, 3).map(([m]) => `<a href="https://www.wowhead.com/forever/npc=${m.id}" target="_blank" rel="noopener" data-wh-rename-link="false">${esc(m.n)}</a>${m.r === 1 ? '<span class="badge b-elite">ELITE</span>' : ""}`).join(", ");
+      const more = r.mobs.length > 3 ? ` <span class="sub">+${r.mobs.length - 3} more</span>` : "";
+      const where = `${r.sp.px != null ? `${r.sp.px}, ${r.sp.py} · ` : ""}${r.r} yd radius`;
+      html.push(`<tr class="row${openId === id ? " open" : ""}" data-id="${id}">
+        <td class="l name">${names}${more}<div class="sub">${r.mobs.length} mob type${r.mobs.length > 1 ? "s" : ""}${r.passed.size ? ` · walk past ${r.passed.size}` : ""}${r.alts.length ? ` · ${r.alts.length} more like it` : ""}${r.other >= 0.5 ? ` · <span class="warnt" title="Mobs here that your filters leave out (rank, level). They still stand in the spot.">${num(r.other, r.other % 1 ? 1 : 0)} filtered out</span>` : ""}</div></td>
+        <td>${lvl}</td>
+        <td class="l">${esc(r.zone)}<div class="sub">${where}</div></td>
+        <td>${num(r.hp)}</td>
+        <td>${money(r.ev)}</td>
+        <td>${money(r.evhp)}</td>
+        <td>${num(r.N, r.N % 1 ? 1 : 0)}</td>
+        <td>${num(r.dens, 1)}</td>
+        <td>${num(r.ttk, 1)}</td>
+        <td>${num(r.kph)}</td>
+        <td class="gph">${money(r.gph)}${limitTag(r)}</td>
+      </tr>`);
+      if (openId === id) html.push(spotDetail(r));
+    }
+  }
+  for (const r of spots ? [] : rows.slice(0, shown)) {
     const m = r.m;
     const lvl = m.l[0] === m.l[1] ? m.l[0] : `${m.l[0]}–${m.l[1]}`;
     const coords = m.c && m.c.x != null ? `<div class="sub">${m.c.x}, ${m.c.y}</div>` : "";
@@ -328,12 +512,14 @@ function render() {
     </tr>`);
     if (openId === m.id) html.push(detail(r));
   }
-  tb.innerHTML = html.join("") || '<tr><td colspan="11" class="l dim">No mobs match these filters.</td></tr>';
-  $("count").textContent = `${rows.length.toLocaleString()} mobs match · showing ${Math.min(shown, rows.length).toLocaleString()}`;
+  const what = spots ? "spots" : "mobs";
+  const empty = spots && !S.loc.includes("world") ? "Spots are open world only: tick Open world." : `No ${what} match these filters.`;
+  tb.innerHTML = html.join("") || `<tr><td colspan="11" class="l dim">${empty}</td></tr>`;
+  $("count").textContent = `${rows.length.toLocaleString()} ${what} match · showing ${Math.min(shown, rows.length).toLocaleString()}`;
   $("more").hidden = shown >= rows.length;
   tb.querySelectorAll("tr.row").forEach((tr) => tr.addEventListener("click", (e) => {
     if (e.target.closest("a")) return;
-    const id = +tr.dataset.id;
+    const id = spots ? tr.dataset.id : +tr.dataset.id;
     openId = openId === id ? null : id;
     render();
   }));
@@ -390,6 +576,44 @@ function detail(r) {
       <p class="sub">${lootNote(m)}</p>
       <table><thead><tr><th class="l">Item</th><th>Chance</th><th>Value</th><th>Per kill</th></tr></thead><tbody>${itemRows || '<tr><td class="l dim" colspan="4">No item drops recorded.</td></tr>'}</tbody></table>
       <p class="sub"><a href="https://bootybaybroker.com/forever/ah" target="_blank" rel="noopener">Check prices on Booty Bay Broker</a> · <a href="https://www.wowhead.com/forever/npc=${m.id}#drops" target="_blank" rel="noopener">Full loot table on Wowhead</a></p>
+    </div>
+  </div></td></tr>`;
+}
+
+function spotDetail(r) {
+  const link = (m) => `<a href="https://www.wowhead.com/forever/npc=${m.id}" target="_blank" rel="noopener" data-wh-rename-link="false">${esc(m.n)}</a>`;
+  const mobRows = r.mobs.map(([m, n]) => {
+    const lvl = m.l[0] === m.l[1] ? m.l[0] : `${m.l[0]}–${m.l[1]}`;
+    return `<tr><td class="l">${link(m)}${badges(m)}</td><td>${lvl}</td><td>${num(n, n % 1 ? 1 : 0)}</td>
+      <td>${num((100 * n) / r.N)}%</td><td>${num(m.hp)}</td><td>${money(r.statOf(m).ev)}</td></tr>`;
+  }).join("");
+  const list = (map) => [...map.entries()].sort((a, b) => b[1] - a[1])
+    .map(([m, n]) => `${link(m)}${badges(m)} (${num(n, n % 1 ? 1 : 0)} up)`).join(", ");
+  const skipped = list(r.skipped), passed = list(r.passed);
+  return `<tr class="detail"><td colspan="11"><div class="det">
+    <div>
+      <h4>Mobs in this spot</h4>
+      <table><thead><tr><th class="l">Mob</th><th>Lvl</th><th>Up</th><th>Kills</th><th>HP</th><th>Value / kill</th></tr></thead><tbody>${mobRows}</tbody></table>
+      <p class="sub">Every spawn point within ${r.r} yd of ${r.sp.px != null ? `${r.sp.px}, ${r.sp.py}` : "the centre"}, weighted by how often it holds each mob. Kills are split in proportion to how many of each are up. Switch to Mobs view for each mob's loot.</p>
+      ${r.alts.length ? `<p class="sub"><b>Same mobs elsewhere:</b> ${r.alts.slice(0, 8).map((a) => `${a.sp.px != null ? `${a.sp.px}, ${a.sp.py}` : "?"}${a.sp.zone && a.sp.zone !== r.zone ? ` (${esc(a.sp.zone)})` : ""} ${money(a.gph)}/h`).join(" · ")}${r.alts.length > 8 ? ` · and ${r.alts.length - 8} more` : ""}</p>` : ""}
+      ${passed ? `<p class="sub"><b>Walk past:</b> ${passed}. Killing them too would earn less per hour than skipping them.</p>` : ""}
+      ${skipped ? `<p class="sub"><span class="warnt">Also here, filtered out:</span> ${skipped}. Not counted, but they're standing in the spot.</p>` : ""}
+    </div>
+    <div>
+      <h4>Per hour</h4>
+      <table class="kv">
+        <tr><td>Average kill time</td><td>${num(r.ttk, 1)} s (${num(r.hp)} HP ÷ ${S.dps} DPS)</td></tr>
+        <tr><td>Walk between pulls</td><td>${num(r.walk, 1)} s (${num(r.walk * S.runSpeed)} yd to the next mob that's up)</td></tr>
+        <tr><td>Loot</td><td>${S.lootTime} s</td></tr>
+        <tr><td>Resting</td><td>${num(r.down * 100)}% of the time</td></tr>
+        <tr><td>Pace with a full spot</td><td>${num(r.free)} kills/h</td></tr>
+        <tr><td>Respawn limit</td><td>at most ${num(r.cap)} kills/h (${num(r.N, 1)} up × 3600 ÷ ${num(r.resp)}s)</td></tr>
+        <tr><td>Mobs up while you farm</td><td>${num(r.upAvg, 1)} of ${num(r.N, 1)} on average</td></tr>
+        <tr><td>Kills per hour</td><td>${num(r.kph)}</td></tr>
+        <tr><td>Average value per kill</td><td>${money(r.ev)}</td></tr>
+        <tr><td><b>Gold per hour</b></td><td><b>${money(r.gph)}</b></td></tr>
+      </table>
+      <p class="sub">The radius is the smallest of ${SPOTS.radii.join(", ")} yd that gets 95% of this spot's best gold per hour: past it, more mobs don't keep you any busier. Area ${num(r.area)} yd² (the spawns' outline plus 20 yd).</p>
     </div>
   </div></td></tr>`;
 }
