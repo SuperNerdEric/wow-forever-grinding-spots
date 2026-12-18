@@ -29,7 +29,8 @@ import sqldump  # noqa: E402
 
 RAW = os.path.join(ROOT, "raw")
 OUT = os.path.join(ROOT, "docs", "data")
-WOWHEAD = os.path.join(ROOT, "sources", "wowhead_drops.json")  # optional, see sources/README.md
+WOWHEAD = os.path.join(ROOT, "sources", "wowhead_drops.json.gz")  # optional, see sources/README.md
+WH_FULL = 1000  # Wowhead kills from which a mob's recorded world drops replace the world-drop pools
 
 MIN_LEVEL = 40          # keep mobs whose max level is >= this
 MAX_LEVEL = 63
@@ -158,7 +159,7 @@ def borrow_world_drops(mobs, all_pools, used_pools):
             peers[(m["l"][1], m["t"], g)].append(m)
             peers[(m["l"][1], None, g)].append(m)
     for m in mobs:
-        if m["em"] or m["i"] or m["ls"] == "W":  # Wowhead's thousands of kills already show world drops
+        if m["em"] or m["i"] or m["wf"]:  # 1,000+ Wowhead kills already show the world drops
             continue
         lvl, g = m["l"][1], rank_group(m["r"])
         group = None
@@ -557,13 +558,14 @@ def main():
                 fskin[npc][int(item)] = ch / 10000.0
 
     # Wowhead's WoW Forever loot tables, used with permission (sources/README.md). Optional: without the
-    # file the build uses the open sources only. npc -> {"drops"/"skinning": (kills, {item: quantity})}
+    # file the build uses the open sources only.
+    # npc -> {"drops"/"skinning": (kills, {item: (quantity looted, out of how many kills)})}
     wh = {}
     if os.path.exists(WOWHEAD):
         print("reading Wowhead loot tables ...")
-        whf = json.load(open(WOWHEAD, encoding="utf-8"))
+        whf = json.load(gzip.open(WOWHEAD, "rt", encoding="utf-8"))
         for sid_, tables in whf["npc"].items():
-            wh[int(sid_)] = {t: (v["kills"], {i: n * (lo + hi) / 2 for i, n, lo, hi in v["items"]})
+            wh[int(sid_)] = {t: (v["kills"], {i: (n * (lo + hi) / 2, of) for i, n, of, lo, hi in v["items"] if of})
                              for t, v in tables.items() if v["kills"]}
         wh_items = whf.get("item", {})
     else:
@@ -745,20 +747,21 @@ def main():
             skin[item] = ch
         wsk = wh.get(npc, {}).get("skinning")
         if wsk and wsk[0] >= PRIOR_KILLS:  # Wowhead skinning counts are per skinned corpse
-            skin = defaultdict(float, {i: q / wsk[0] for i, q in wsk[1].items()})
+            skin = defaultdict(float, {i: q / of for i, (q, of) in wsk[1].items()})
 
         # ---- blend with what WoW Forever players actually looted (EG Link):
         # rate = (looted + PRIOR_KILLS × emulator rate) ÷ (Forever kills + PRIOR_KILLS)
         # Evidence: whichever has the most kills of Wowhead's WoW Forever loot table (when
-        # sources/wowhead_drops.json exists), EG Link's own counts, or forever-db's rates, which switch
+        # sources/wowhead_drops.json.gz exists), EG Link's own counts, or forever-db's rates, which switch
         # to Drop Tables' WoW Forever counts once a mob has 20+ recorded kills.
         g = fdb.get("gold", {}).get(sid)
         n_dt = (g[3] or 0) if g else 0
         W = eg_win.get(npc, 0)
         wdr = wh.get(npc, {}).get("drops")
-        obs_qty, unknown, loot_src = {}, set(), "F"
+        obs_qty, obs_n, unknown, loot_src = {}, {}, set(), "F"  # obs_n: an item's own sample, if not fk
         if wdr and wdr[0] > max(W, n_dt):  # Wowhead has the most WoW Forever kills
-            obs_qty = dict(wdr[1])
+            obs_qty = {i: q for i, (q, _) in wdr[1].items()}
+            obs_n = {i: of for i, (_, of) in wdr[1].items()}
             fk = wdr[0]
             loot_src = "W"
         elif W >= n_dt and W:
@@ -775,15 +778,21 @@ def main():
             fk = n_dt
         else:
             fk = W
+        # With enough Wowhead kills the world drops it recorded are better than the pool estimate (the
+        # pools are Classic's, and WoW Forever changed some of them), so they count like any drop.
+        wh_full = loot_src == "W" and fk >= WH_FULL
+        if wh_full:
+            pools, pooled_items = defaultdict(float), set()
         drops = {}
         for item in set(prior) | set(obs_qty):
             if item in pooled_items and item not in prior:
                 continue  # random world drop: handled by the pool maths
             if fk and item not in unknown:
-                rate = (obs_qty.get(item, 0) + PRIOR_KILLS * prior.get(item, 0)) / (fk + PRIOR_KILLS)
+                n_obs = obs_n.get(item, fk)
+                rate = (obs_qty.get(item, 0) + PRIOR_KILLS * prior.get(item, 0)) / (n_obs + PRIOR_KILLS)
             else:
                 rate = prior.get(item, 0)
-            drops[item] = [rate, loot_src if fk >= PRIOR_KILLS and item not in unknown else "C"]
+            drops[item] = [rate, loot_src if obs_n.get(item, fk) >= PRIOR_KILLS and item not in unknown else "C"]
 
         # ---- coin: emulator average blended with forever-db's Forever coin per kill (Drop Tables)
         gold, gold_src, gold_n = round(emu_gold), "C", 0
@@ -808,7 +817,7 @@ def main():
             "t": ctype or "", "f": fdb.get("nfac", {}).get(sid, ""),
             "z": zone or "", "i": inst[1] if inst else "",
             "hp": hp, "hs": hp_src, "g": gold, "gs": gold_src, "gn": gold_n, "fk": fk,
-            "em": len(emus), "dis": 1 if disagree else 0, "ls": loot_src,
+            "em": len(emus), "dis": 1 if disagree else 0, "ls": loot_src, "wf": 1 if wh_full else 0,
             "d": [[i, round(v[0], 5), v[1]] for i, v in sorted(drops.items(), key=lambda kv: -kv[1][0])],
             "p": [[ref, round(rolls, 5)] for ref, rolls in pools.items() if rolls > 0],
             "s": [[i, round(c, 4)] for i, c in skin.items()],

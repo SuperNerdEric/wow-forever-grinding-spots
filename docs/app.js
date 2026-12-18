@@ -464,7 +464,7 @@ function lootNote(m) {
   const base = m.em === 2 ? "the average of two Classic emulator databases (cMaNGOS, VMaNGOS)"
     : m.em === 1 ? "a Classic emulator database" : "forever-db's WoW Forever data";
   const fk = m.fk || 0;
-  if (m.ls === "W") return `Rates: Wowhead's WoW Forever loot table (${num(fk)} kills, used with permission) (●), which outweighs ${base}.${m.dis ? " The two emulators disagree on this mob's loot." : ""}`;
+  if (m.ls === "W") return `Rates: Wowhead's WoW Forever loot table (${num(fk)} kills, used with permission) (●), which outweighs ${base}. ${m.wf ? "World drops are as recorded on Wowhead." : m.p.length ? "With under 1,000 kills, world drops still come from Classic loot tables." : ""}${m.dis ? " The two emulators disagree on this mob's loot." : ""}`;
   const blend = fk >= 20 ? `blended with ${fk} kills recorded in WoW Forever, which now outweigh the Classic data (●).`
     : fk ? `nudged toward ${fk} kill${fk === 1 ? "" : "s"} recorded in WoW Forever, still mostly Classic data.`
     : "with no WoW Forever kills recorded yet, so treat it as unverified.";

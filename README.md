@@ -46,7 +46,7 @@ cMaNGOS often fixes each spawn point of a mixed camp to one mob, while in WoW Fo
 | WoW Forever combat-log max HP | [EG Link output](https://github.com/JIVESCORP/eg-link-output-wowf), Data from Efficient Games, CC BY 4.0 | CC BY 4.0 |
 | Water surface heights (which spawns are under water) | WoW Classic Era map tiles (ADT MH2O), via [wago.tools](https://wago.tools), cached in `raw/adt/` | Blizzard game files |
 | Auction prices, Forever vendor prices | Blizzard Battle.net API (`dynamic-forever-*`, `static-forever-*`) | Blizzard API terms |
-| WoW Forever loot tables (drop and skinning counts) where Wowhead has the most kills | [Wowhead](https://www.wowhead.com/forever), kept apart in `sources/wowhead_drops.json` | Used with Wowhead's permission (see `sources/README.md`) |
+| WoW Forever loot tables (drop and skinning counts) where Wowhead has the most kills | [Wowhead](https://www.wowhead.com/forever), kept apart in `sources/wowhead_drops.json.gz` | Used with Wowhead's permission (see `sources/README.md`) |
 
 The site uses Wowhead's official tooltip script and links to Wowhead pages. Wowhead loot data is used with Wowhead's permission and is labelled on the site wherever it is used. Booty Bay Broker has no public web API, so prices come from the Blizzard auction feed it's built on, and the site links to Booty Bay Broker for price history.
 
@@ -67,9 +67,9 @@ tools/
   fetch_prices.py       Blizzard API -> docs/data/prices-<region>.json + forever_items.json
   sqldump.py            MySQL dump reader used by build_data.py
   liquid.py             water surface heights from Classic Era map tiles (under-water spawns)
-  extract_wowhead.py    saved Wowhead NPC pages -> sources/wowhead_drops.json
+  extract_wowhead.py    saved Wowhead NPC pages -> sources/wowhead_drops.json.gz
 sources/
-  wowhead_drops.json    Wowhead's WoW Forever loot tables, used with permission (optional; see README there)
+  wowhead_drops.json.gz Wowhead's WoW Forever loot tables, used with permission (optional; see README there)
 .github/workflows/
   prices.yml   hourly auction prices (needs Blizzard API secrets)
   data.yml     daily mob-data rebuild
